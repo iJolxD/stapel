@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stapel</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+body{height:100dvh;display:grid;grid-template-rows:56px minmax(0,1fr)}
+.app{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
+.app.editing{grid-template-columns:240px minmax(0,1fr) 310px}
+.side,.insp{display:none;overflow:auto;background:var(--bg);min-height:0}
+.editing .side,.editing .insp{display:block}
+.side{border-right:1px solid var(--line);padding:14px 10px}
+.sh{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--mute);font-weight:600;padding:8px 8px 4px}
+.sh button{border:0;background:none;font-size:20px;line-height:1;width:32px;height:32px;border-radius:8px;color:var(--mute)}
+.sh button:hover{background:var(--soft);color:var(--ink)}
+.chap{font-size:12px;color:var(--mute);padding:12px 8px 2px;font-weight:600}
+.it{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;text-align:left;padding:7px 8px;border-radius:10px;font-size:14px;min-height:38px}
+.it:hover,.it.on{background:var(--soft)}.it.on{font-weight:600}
+.it .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.no{width:22px;text-align:right;flex:none;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.stage{background:var(--plane);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:22px;overflow:auto;min-height:0}
+.tools{display:none;gap:6px;flex-wrap:wrap;justify-content:center}.editing .tools{display:flex}
+.nav{display:flex;align-items:center;gap:8px}
+#ctr{min-width:70px;text-align:center;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.insp{border-left:1px solid var(--line);padding:18px 16px 30px;font-size:14px}
+.insp h3{margin:0;font-size:17px;letter-spacing:-.01em}
+.insp label,.lbl{display:block;font-weight:600;color:var(--mute);font-size:13px;margin:12px 0 0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap}.row>span{font-weight:600;color:var(--mute);font-size:13px}
+.row .seg button{font-size:13px;padding:5px 10px;min-height:30px}
+.insp label.ck{display:flex;gap:8px;align-items:flex-start;color:var(--ink);font-weight:400}.ck input{margin-top:4px;width:16px;height:16px}
+.sw{display:flex;gap:7px;flex-wrap:wrap;margin-top:6px;align-items:center}.sw button{width:30px;height:30px;border-radius:50%;border:1px solid var(--line)}.sw button.on{outline:2px solid var(--ink);outline-offset:2px}
+.sw input[type=color]{width:34px;height:34px;border:1px solid var(--line);border-radius:50%;padding:2px;background:none}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.acts button,.acts a{min-height:36px;padding:0 12px;border:1px solid var(--line);background:var(--bg);border-radius:999px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none}
+.acts .danger{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,transparent)}
+.insp hr{border:0;border-top:1px solid var(--line);margin:22px 0}
+.hint{color:var(--mute);font-size:13px;margin-top:18px}
+.bgthumb{display:flex;gap:10px;align-items:center;margin-top:6px}.bgthumb img{width:64px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+@media(max-width:900px){body{height:auto;min-height:100dvh}.app.editing{grid-template-columns:minmax(0,1fr)}.editing .side{display:none}
+.insp{border-left:0;border-top:1px solid var(--line)}.stage{justify-content:flex-start;padding:14px}.card.big{width:100%}}
+/* Inhaltsverzeichnis */
+.toc h4{font-size:14px;color:var(--mute);margin:22px 0 10px;font-weight:600}
+.toc h4:first-of-type{margin-top:6px}
+.tocg{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:18px 16px}
+.toci{border:0;background:none;text-align:left;padding:0;border-radius:10px}
+.toci>span{display:block;font-size:14px;margin-top:7px;font-weight:500}.toci>span>small{color:var(--mute);margin-right:6px;font-variant-numeric:tabular-nums}
+.toci.on .card{box-shadow:0 0 0 2px var(--ink)}
+.toci:hover .card{box-shadow:0 0 0 1px var(--mute),0 8px 22px rgba(0,0,0,.12)}
+/* Suche */
+.pal{padding:8px}.pal input{border:0;font-size:18px;padding:12px;outline:0;width:100%;background:none}
+#pall{border-top:1px solid var(--line);padding-top:6px;max-height:50vh;overflow:auto}
+.pi{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;text-align:left;padding:10px 12px;border-radius:9px;font-size:15px}
+.pi small{color:var(--mute);font-size:13px;white-space:nowrap}.pi.on{background:var(--soft)}
+/* Mediathek */
+.mg{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin-top:14px}
+.mi{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--soft) repeating-conic-gradient(var(--line) 0 25%,transparent 0 50%) 0 0/16px 16px;aspect-ratio:4/3;padding:0}
+.mi img{width:100%;height:100%;object-fit:contain;display:block}
+.mi:hover{border-color:var(--ink)}
+.mi .del{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:14px;display:none}
+.mi:hover .del,.mi:focus-within .del{display:block}
+.vl{list-style:none;padding:0;margin:12px 0 0}.vl li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.vl small{color:var(--mute)}
+.copyrow{display:flex;gap:8px;margin-top:6px}.copyrow input{margin:0}
+.msg{display:grid;place-items:center;text-align:center;padding:40px}.msg h1{font-size:40px;letter-spacing:-.03em;margin:0 0 8px}
+/* Einbettung */
+body.embed{grid-template-rows:minmax(0,1fr)}.embed .top{display:none}.embed .stage{padding:10px;gap:8px}.embed .card.big{width:min(100%,calc((100dvh - 80px) * 1.6))}
+.embed .nav .ui{min-height:34px}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" id="brand" title="Zur Bibliothek"><span>Stapel</span></a>
+  <div class="crumb hide-m" id="crumb"></div>
+  <div class="sp"></div>
+  <span class="status hide-m" id="status"></span>
+  <button class="ui" id="tocBtn" title="Inhaltsverzeichnis (T)">Inhalt</button>
+  <button class="ui hide-m" id="findBtn" aria-label="Suchen">Suchen <kbd>⌘K</kbd></button>
+  <div class="seg" id="modes" hidden><button data-mode="browse">Ansehen</button><button data-mode="edit">Bearbeiten</button></div>
+  <button class="ui pri" id="shareBtn">Teilen</button>
+</header>
+
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="sh">Karten<button id="addCard" aria-label="Neue Karte">+</button></div>
+    <div id="cards"></div>
+  </aside>
+  <main class="stage">
+    <div class="tools"><button class="ui" data-add="text">+ Text</button><button class="ui" data-add="button">+ Button</button><button class="ui" data-add="link">+ Link</button><button class="ui" data-add="image">+ Bild</button><button class="ui" id="undo" title="Rückgängig (⌘Z)">↶ Rückgängig</button></div>
+    <div class="card big" id="card"></div>
+    <nav class="nav"><button class="ui ic" id="bk" title="Zurück im Verlauf" aria-label="Zurück im Verlauf">↺</button><button class="ui ic" id="pv" aria-label="Vorige Karte">←</button><span id="ctr"></span><button class="ui ic" id="nx" aria-label="Nächste Karte">→</button><a class="ui ic" id="home" href="/" title="Stapel" hidden></a></nav>
+  </main>
+  <aside class="insp" id="insp"></aside>
+</div>
+
+<div class="ov" id="tocOv"><div class="dlg wide toc"><div class="ih"><h3 id="tocTitle">Inhalt</h3><button class="x" data-close aria-label="Schließen">×</button></div><div id="tocBody"></div></div></div>
+<div class="ov" id="palOv"><div class="dlg pal"><input id="palq" placeholder="Karte suchen oder Befehl …" autocomplete="off" aria-label="Suche"><div id="pall"></div></div></div>
+<div class="ov" id="shareOv"><div class="dlg">
+  <div class="ih"><h3>Teilen</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <div id="shVis"></div>
+  <label>Link zum Stack<div class="copyrow"><input class="f" id="shUrl" readonly><button class="ui" data-copy="shUrl">Kopieren</button></div></label>
+  <label>Link zu dieser Karte<div class="copyrow"><input class="f" id="shCard" readonly><button class="ui" data-copy="shCard">Kopieren</button></div></label>
+  <label>Einbetten (z. B. in eine Homepage)<div class="copyrow"><input class="f" id="shEmb" readonly><button class="ui" data-copy="shEmb">Kopieren</button></div></label>
+</div></div>
+<div class="ov" id="mediaOv"><div class="dlg wide">
+  <div class="ih"><h3 id="mediaTitle">Mediathek</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <p id="mediaHint">Bild anklicken, um es einzufügen. Neue Bilder werden automatisch verkleinert.</p>
+  <label class="ui pri" style="display:inline-flex">Bilder hochladen<input type="file" id="mediaFile" accept="image/*" multiple hidden></label>
+  <span class="status" id="mediaMsg" style="margin-left:10px"></span>
+  <div class="mg" id="mediaGrid"></div>
+</div></div>
+<div class="ov" id="verOv"><div class="dlg">
+  <div class="ih"><h3>Versionen</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <p>Beim Bearbeiten wird höchstens alle fünf Minuten automatisch eine Version gesichert.</p>
+  <div class="copyrow"><input class="f" id="verNote" placeholder="Notiz, z. B. „vor dem Umbau“"><button class="ui pri" id="verSave">Jetzt sichern</button></div>
+  <ul class="vl" id="verList"></ul>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script src="/static/card.js"></script>
+<script src="/static/stack.js"></script>
+</body>
+</html>

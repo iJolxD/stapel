@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stapel – Anmelden</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+body{min-height:100dvh;display:grid;place-items:center;background:var(--plane);padding:20px}
+form{width:min(380px,100%);background:var(--bg);border-radius:18px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.12)}
+h1{font-size:32px;letter-spacing:-.03em;margin:14px 0 4px}
+p{color:var(--mute);margin:0 0 18px}
+#msg{color:var(--red);font-size:14px;min-height:20px;margin-top:10px}
+</style>
+</head>
+<body>
+<form id="f">
+  <div class="brand" id="brand"><span>Stapel</span></div>
+  <h1>Anmelden</h1>
+  <p>Zum Anlegen und Bearbeiten von Stacks.</p>
+  <input class="f" type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required autofocus aria-label="Passwort">
+  <div class="btns"><button class="ui pri" type="submit" style="width:100%">Anmelden</button></div>
+  <div id="msg"></div>
+</form>
+<script src="/static/card.js"></script>
+<script>
+{
+  document.querySelector('#brand').insertAdjacentHTML('afterbegin', Stapel.logo);
+  document.querySelector('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await Stapel.api('/api/login', {method: 'POST', json: {password: document.querySelector('#pw').value}});
+      const next = new URLSearchParams(location.search).get('next');
+      location.href = next && next.startsWith('/') && !next.startsWith('//') ? next : '/'; }
+    catch (err) { document.querySelector('#msg').textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>

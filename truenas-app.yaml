@@ -1,0 +1,14 @@
+# TrueNAS SCALE (24.10+): Apps → Discover Apps → ⋮ → „Install via YAML“
+# Image vorher bauen (README, Variante A) oder aus GitHub ziehen (Variante B).
+services:
+  stapel:
+    image: ghcr.io/DEIN-NAME/stapel:latest   # Variante A (lokal gebaut): stapel:latest
+    pull_policy: always                      # holt bei jedem Neustart die neueste Version; Variante A: never
+    restart: unless-stopped
+    ports:
+      - "8090:8000"
+    environment:
+      STAPEL_ADMIN_PASSWORD: "bitte-aendern"
+      TZ: "Europe/Berlin"
+    volumes:
+      - /mnt/tank/apps/stapel:/data # Dataset anpassen, Besitzer: apps (568)

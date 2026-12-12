@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stapel – Bibliothek</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:28px 20px 60px}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.hero h1{font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.03em;margin:0}
+.hero p{margin:6px 0 0;color:var(--mute)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.bar input{max-width:320px;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:26px 22px}
+.tile{position:relative;display:block;text-decoration:none}
+.tile .card{transition:transform .18s,box-shadow .18s}
+.tile:hover .card{transform:translateY(-3px);box-shadow:0 0 0 1px var(--line),0 14px 34px rgba(0,0,0,.14)}
+.tile h2{font-size:17px;margin:12px 0 2px;letter-spacing:-.01em;display:flex;gap:8px;align-items:center}
+.tile .mt{font-size:13px;color:var(--mute);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tile .desc{font-size:14px;color:var(--mute);margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.more{position:absolute;top:8px;right:8px;width:36px;height:36px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:#141414;font-size:18px;box-shadow:0 1px 4px rgba(0,0,0,.2);opacity:0;transition:opacity .15s}
+.tile:hover .more,.more:focus{opacity:1}
+@media(hover:none){.more{opacity:1}}
+.menu{position:fixed;z-index:70;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.18);padding:6px;min-width:190px;display:none}
+.menu.on{display:block}
+.menu button,.menu a{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;border-radius:8px;font-size:14px;text-decoration:none}
+.menu button:hover,.menu a:hover{background:var(--soft)}.menu .danger{color:var(--red)}
+.tpl{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:8px}
+.tpl button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:12px;text-align:left;min-height:84px}
+.tpl button b{display:block;font-size:15px}.tpl button span{font-size:13px;color:var(--mute)}
+.tpl button.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.drop{border:1.5px dashed var(--line);border-radius:14px;padding:26px;text-align:center;color:var(--mute);margin-top:6px}
+.drop.over{border-color:var(--ink);background:var(--soft)}
+.emptyl{padding:60px 0;text-align:center;color:var(--mute)}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" id="brand"><span>Stapel</span></a>
+  <div class="sp"></div>
+  <span id="adminBtns" style="display:none">
+    <button class="ui" id="upBtn">Hochladen</button>
+    <button class="ui pri" id="newBtn">+ Neuer Stack</button>
+    <button class="ui hide-m" id="logout">Abmelden</button>
+  </span>
+  <a class="ui" id="loginBtn" href="/login" hidden>Anmelden</a>
+</header>
+<main class="wrap">
+  <div class="hero"><div><h1>Bibliothek</h1><p id="sub">Stacks aus Karten zum Durchklicken.</p></div></div>
+  <div class="bar">
+    <input class="f" id="q" type="search" placeholder="Stacks durchsuchen …" aria-label="Stacks durchsuchen">
+    <div class="seg" id="filter" hidden>
+      <button data-f="all" class="on">Alle</button><button data-f="public">Öffentlich</button><button data-f="unlisted">Nur mit Link</button><button data-f="private">Privat</button><button data-f="archived">Archiv</button>
+    </div>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<div class="menu" id="menu"></div>
+
+<div class="ov" id="newOv"><form class="dlg" id="newForm">
+  <div class="ih"><h3>Neuer Stack</h3><button type="button" class="x" data-close aria-label="Schließen">×</button></div>
+  <label>Name<input class="f" id="newName" required placeholder="z. B. Reparatur-Handbuch"></label>
+  <label>Vorlage</label>
+  <div class="tpl" id="tpl">
+    <button type="button" data-t="blank" class="on"><b>Leer</b><span>Eine Startkarte</span></button>
+    <button type="button" data-t="links"><b>Linksammlung</b><span>Übersicht + Themenkarten</span></button>
+    <button type="button" data-t="notebook"><b>Notizbuch</b><span>Beschreibbare Seiten</span></button>
+    <button type="button" data-t="slides"><b>Präsentation</b><span>Titel, Punkte, Schluss</span></button>
+  </div>
+  <div class="btns"><button class="ui pri" type="submit">Anlegen</button></div>
+</form></div>
+
+<div class="ov" id="upOv"><div class="dlg">
+  <div class="ih"><h3>Hochladen & Importieren</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <p>HTML-Seite oder ZIP mit mehreren Seiten: Jede Seite wird zu einer Karte, Links zwischen den Seiten zu Buttons, Bilder landen in der Mediathek. Auch Stapel-Exporte (.stapel.zip) lassen sich hier wieder einspielen.</p>
+  <label class="drop" id="drop">Datei hierher ziehen oder <u>auswählen</u><input type="file" id="upFile" accept=".zip,.html,.htm" hidden></label>
+  <label>Name (optional)<input class="f" id="upName" placeholder="Wird sonst aus dem Titel übernommen"></label>
+  <hr>
+  <label>Oder Code aus dem Prototyp einfügen<textarea class="f" id="upCode" rows="3" placeholder="STAPEL:…"></textarea></label>
+  <div class="btns"><button class="ui pri" id="upGo">Importieren</button><span id="upMsg" class="status" style="align-self:center"></span></div>
+</div></div>
+
+<div class="ov" id="delOv"><div class="dlg">
+  <div class="ih"><h3>Stack löschen?</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <p>„<b id="delName"></b>“ wird mit allen Karten, Bildern und Versionen endgültig gelöscht. Das lässt sich nicht rückgängig machen.</p>
+  <div class="btns"><button class="ui pri" id="delGo" style="background:var(--red);border-color:var(--red)">Endgültig löschen</button><button class="ui" data-close>Abbrechen</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script src="/static/card.js"></script>
+<script src="/static/library.js"></script>
+</body>
+</html>

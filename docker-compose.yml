@@ -1,0 +1,15 @@
+# Allgemein (Docker Compose): docker compose up -d --build
+services:
+  stapel:
+    build: .
+    image: stapel:latest
+    container_name: stapel
+    restart: unless-stopped
+    ports:
+      - "8090:8000"
+    environment:
+      STAPEL_ADMIN_PASSWORD: "bitte-aendern"
+      # STAPEL_SECRET: "langer-zufallswert"   # optional, sonst wird einer in /data erzeugt
+      # STAPEL_MAX_UPLOAD_MB: "50"
+    volumes:
+      - ./data:/data
