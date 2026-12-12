@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Konto – Stapel</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+.wrap{max-width:880px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:clamp(32px,5vw,44px);letter-spacing:-.03em;margin:0 0 4px;line-height:1.05}
+.lead{color:var(--mute);margin:0 0 26px}
+section{padding:24px 0;border-top:1px solid var(--line)}
+section h2{font-size:19px;letter-spacing:-.01em;margin:0 0 4px}
+section>p{color:var(--mute);margin:0 0 12px;font-size:15px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 16px}
+label{display:block;font-weight:600;color:var(--mute);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;color:var(--mute);font-weight:600;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)}
+td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+td small{color:var(--mute)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.acts button{min-height:34px;padding:0 12px;border:1px solid var(--line);background:var(--bg);border-radius:999px;font-size:13px}
+.acts .danger{color:var(--red)}
+.link{display:flex;gap:8px;margin-top:10px}.link input{margin:0;font-size:14px}
+.inv{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.inv code{flex:1;min-width:200px;font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:14px}.hide-s{display:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" id="brand"><span>Stapel</span></a>
+  <div class="sp"></div>
+  <a class="ui" href="/">Zur Bibliothek</a>
+  <button class="ui" id="logout">Abmelden</button>
+</header>
+<main class="wrap">
+  <h1 id="hello">Dein Konto</h1>
+  <p class="lead" id="who"></p>
+
+  <section>
+    <h2>Profil</h2>
+    <div class="grid2">
+      <label>Anzeigename<input class="f" id="pName" autocomplete="name"></label>
+      <label>Benutzername<input class="f" id="pUser" autocapitalize="none" autocomplete="username"></label>
+    </div>
+    <div class="btns"><button class="ui pri" id="pSave">Speichern</button></div>
+  </section>
+
+  <section>
+    <h2>Passwort ändern</h2>
+    <p>Danach bist du auf anderen Geräten abgemeldet.</p>
+    <div class="grid2">
+      <label>Bisheriges Passwort<input class="f" type="password" id="pwOld" autocomplete="current-password"></label>
+      <label>Neues Passwort<input class="f" type="password" id="pwNew" autocomplete="new-password" placeholder="mindestens 8 Zeichen"></label>
+    </div>
+    <div class="btns"><button class="ui pri" id="pwSave">Passwort ändern</button></div>
+  </section>
+
+  <div id="adminArea" hidden>
+    <section>
+      <h2>Benutzer</h2>
+      <p>Wer ein Konto hat, sieht alles, was <b>Gemeinsam</b>, <b>Nur mit Link</b> oder <b>Öffentlich</b> ist, und darf es bearbeiten. <b>Privat</b> sieht nur, wem es gehört.</p>
+      <table><thead><tr><th>Name</th><th class="hide-s">Benutzername</th><th>Rolle</th><th class="hide-s">Einträge</th><th></th></tr></thead><tbody id="users"></tbody></table>
+      <div id="resetBox"></div>
+    </section>
+    <section>
+      <h2>Einladen</h2>
+      <p>Ein Einladungslink gilt 7 Tage und lässt sich einmal benutzen. Wer ihn öffnet, wählt Benutzernamen und Passwort selbst.</p>
+      <div class="btns" style="margin-top:0"><button class="ui pri" data-inv="member">Einladungslink erstellen</button><button class="ui" data-inv="admin">Als Admin einladen</button></div>
+      <div id="invites" style="margin-top:12px"></div>
+    </section>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script src="/static/card.js"></script>
+<script src="/static/konto.js"></script>
+</body>
+</html>

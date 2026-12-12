@@ -77,7 +77,7 @@ body{height:100dvh;display:grid;grid-template-rows:56px minmax(0,1fr)}
   <label>Name<input class="f" id="sName"></label>
   <label>Beschreibung<textarea class="f" id="sDesc" rows="2"></textarea></label>
   <label>Adresse (Kurzname)<input class="f" id="sSlug"></label>
-  <label>Sichtbarkeit</label><div class="seg" id="sVis" style="margin-top:6px"><button data-v="private">Privat</button><button data-v="unlisted">Nur mit Link</button><button data-v="public">Öffentlich</button></div>
+  <label>Sichtbarkeit</label><div class="seg" id="sVis" style="margin-top:6px"><button data-v="private">Privat</button><button data-v="shared">Gemeinsam</button><button data-v="unlisted">Nur mit Link</button><button data-v="public">Öffentlich</button></div><p class="status" id="sOwner"></p>
   <label>Link zur Website<div class="copyrow"><input class="f" id="sUrl" readonly><button class="ui" id="sCopy">Kopieren</button></div></label>
   <hr>
   <div class="btns" style="margin-top:0">

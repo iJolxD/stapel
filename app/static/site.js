@@ -1,5 +1,5 @@
 {
-const {esc, api, toast, ago, logo} = Stapel;
+const {esc, api, toast, ago, logo, sitesBase, VIS} = Stapel;
 const $ = s => document.querySelector(s);
 $('#brand').insertAdjacentHTML('afterbegin', logo);
 
@@ -7,7 +7,7 @@ let slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] ||
 let st = null, files = [], entry = '', sel = null, open = new Set(['']), dirty = false, view = 'preview';
 const enc = p => p.split('/').map(encodeURIComponent).join('/');
 const A = p => `/api/stacks/${encodeURIComponent(slug)}${p}`;
-const siteUrl = (p = '') => `/w/${encodeURIComponent(slug)}/${enc(p)}`;
+const siteUrl = (p = '') => `${sitesBase(st && st.sites_port)}/w/${encodeURIComponent(slug)}/${enc(p)}`;
 const ext = p => (p.split('.').pop() || '').toLowerCase();
 const isText = p => ['html', 'htm', 'css', 'js', 'mjs', 'json', 'txt', 'md', 'xml', 'svg', 'csv', 'php', 'shtml', 'htaccess'].includes(ext(p));
 const isImg = p => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'].includes(ext(p));
@@ -205,8 +205,10 @@ function closeOv() { document.querySelectorAll('.ov.on').forEach(o => o.classLis
 document.querySelectorAll('.ov').forEach(o => o.addEventListener('click', e => { if (e.target === o || e.target.closest('[data-close]')) closeOv(); }));
 function fillSettings() {
   $('#sName').value = st.name; $('#sDesc').value = st.description || ''; $('#sSlug').value = st.slug;
+  $('#sSlug').disabled = !st.can_manage; $('#sVis').hidden = !st.can_manage;
+  $('#sOwner').textContent = st.can_manage ? '' : `Gehört ${st.owner_name} · ${VIS[st.visibility]}`;
   document.querySelectorAll('#sVis button').forEach(b => b.classList.toggle('on', b.dataset.v === st.visibility));
-  $('#sUrl').value = location.origin + siteUrl(); $('#expBtn').href = A('/export');
+  $('#sUrl').value = siteUrl(); $('#expBtn').href = A('/export');
 }
 $('#setBtn').onclick = () => { fillSettings(); openOv('#setOv'); };
 async function saveMeta(o) {

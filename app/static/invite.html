@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Einladung – Stapel</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+body{min-height:100dvh;display:grid;place-items:center;background:var(--plane);padding:20px}
+form{width:min(400px,100%);background:var(--bg);border-radius:18px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.12)}
+h1{font-size:30px;letter-spacing:-.03em;margin:14px 0 4px;line-height:1.1}
+p{color:var(--mute);margin:0 0 16px}
+label{display:block;font-weight:600;color:var(--mute);font-size:13px;margin-top:12px}
+#msg{color:var(--red);font-size:14px;min-height:20px;margin-top:10px}
+</style>
+</head>
+<body>
+<form id="f">
+  <div class="brand" id="brand"><span>Stapel</span></div>
+  <h1 id="title">Willkommen!</h1>
+  <p id="lead">Lädt …</p>
+  <div id="fields" hidden>
+    <div id="newOnly">
+      <label>Anzeigename<input class="f" id="name" autocomplete="name" placeholder="z. B. Max"></label>
+      <label>Benutzername<input class="f" id="un" autocapitalize="none" autocomplete="username" placeholder="klein, ohne Leerzeichen"></label>
+    </div>
+    <label>Passwort<input class="f" type="password" id="pw" autocomplete="new-password" placeholder="mindestens 8 Zeichen" required></label>
+    <div class="btns"><button class="ui pri" type="submit" style="width:100%" id="go">Konto anlegen</button></div>
+  </div>
+  <div id="msg"></div>
+</form>
+<script src="/static/card.js"></script>
+<script>
+{
+  const $ = s => document.querySelector(s);
+  $('#brand').insertAdjacentHTML('afterbegin', Stapel.logo);
+  const token = location.pathname.split('/').pop();
+  let kind = 'invite';
+  Stapel.api(`/api/invite/${encodeURIComponent(token)}`).then(i => {
+    kind = i.kind;
+    if (kind === 'reset') {
+      $('#title').textContent = `Neues Passwort für ${i.name}`;
+      $('#lead').textContent = `Benutzername: ${i.username}`;
+      $('#newOnly').hidden = true; $('#go').textContent = 'Passwort setzen';
+    } else {
+      $('#lead').textContent = i.role === 'admin' ? 'Du wurdest als Admin zu Stapel eingeladen. Leg dir ein Konto an.' : 'Du wurdest zu Stapel eingeladen. Leg dir ein Konto an.';
+      $('#un').required = true;
+    }
+    $('#fields').hidden = false;
+  }).catch(e => { $('#title').textContent = 'Link ungültig'; $('#lead').textContent = e.message; });
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await Stapel.api(`/api/invite/${encodeURIComponent(token)}`, {method: 'POST', json: {username: $('#un').value, name: $('#name').value, password: $('#pw').value}});
+      location.href = '/';
+    } catch (err) { $('#msg').textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>

@@ -6,9 +6,11 @@ services:
     pull_policy: always                      # holt bei jedem Neustart die neueste Version; Variante A: never
     restart: unless-stopped
     ports:
-      - "8090:8000"
+      - "8090:8000"                 # Stapel
+      - "8091:8001"                 # Websites (eigener Port = eigener Ursprung)
     environment:
-      STAPEL_ADMIN_PASSWORD: "bitte-aendern"
+      STAPEL_ADMIN_PASSWORD: "bitte-aendern"   # nur beim allerersten Start: Passwort des Kontos „admin“
+      STAPEL_SITES_PORT: "8091"                # muss zum äußeren Website-Port oben passen
       TZ: "Europe/Berlin"
     volumes:
       - /mnt/tank/apps/stapel:/data # Dataset anpassen, Besitzer: apps (568)

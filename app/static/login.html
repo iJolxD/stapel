@@ -19,7 +19,8 @@ p{color:var(--mute);margin:0 0 18px}
   <div class="brand" id="brand"><span>Stapel</span></div>
   <h1>Anmelden</h1>
   <p>Zum Anlegen und Bearbeiten von Stacks.</p>
-  <input class="f" type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required autofocus aria-label="Passwort">
+  <input class="f" id="un" placeholder="Benutzername" autocomplete="username" autocapitalize="none" required autofocus aria-label="Benutzername">
+  <input class="f" type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required aria-label="Passwort" style="margin-top:10px">
   <div class="btns"><button class="ui pri" type="submit" style="width:100%">Anmelden</button></div>
   <div id="msg"></div>
 </form>
@@ -29,7 +30,7 @@ p{color:var(--mute);margin:0 0 18px}
   document.querySelector('#brand').insertAdjacentHTML('afterbegin', Stapel.logo);
   document.querySelector('#f').addEventListener('submit', async e => {
     e.preventDefault();
-    try { await Stapel.api('/api/login', {method: 'POST', json: {password: document.querySelector('#pw').value}});
+    try { await Stapel.api('/api/login', {method: 'POST', json: {username: document.querySelector('#un').value, password: document.querySelector('#pw').value}});
       const next = new URLSearchParams(location.search).get('next');
       location.href = next && next.startsWith('/') && !next.startsWith('//') ? next : '/'; }
     catch (err) { document.querySelector('#msg').textContent = err.message; }

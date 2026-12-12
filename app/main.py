@@ -32,7 +32,9 @@ MEDIA.mkdir(exist_ok=True)
 MAX_UPLOAD = int(os.environ.get("STAPEL_MAX_UPLOAD_MB", "50")) * 1024 * 1024
 VERSION_INTERVAL = 300  # automatische Version höchstens alle 5 Minuten
 VERSION_KEEP = 60
-VISIBILITY = ("private", "unlisted", "public")
+VISIBILITY = ("private", "shared", "unlisted", "public")
+SITES_PORT = int(os.environ.get("STAPEL_SITES_PORT", "8001"))  # Port, unter dem die Websites von außen erreichbar sind
+USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,31}")
 
 
 # ---------- Konfiguration & Login ----------
@@ -65,17 +67,61 @@ def _sign(v: str) -> str:
     return hmac.new(SECRET, v.encode(), hashlib.sha256).hexdigest()
 
 
-def is_admin(req: Request) -> bool:
-    t = req.cookies.get("stapel")
-    if not t or "." not in t:
+def hash_pw(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    return f"scrypt${salt.hex()}${hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1).hex()}"
+
+
+def check_pw(pw: str, stored: str) -> bool:
+    try:
+        _, salt, h = stored.split("$")
+        return hmac.compare_digest(hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), h)
+    except Exception:
         return False
-    exp, sig = t.split(".", 1)
-    return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig, _sign(exp))
+
+
+def session_token(u) -> str:
+    v = f"{u['id']}.{u['gen']}.{int(time.time()) + 60 * 60 * 24 * 30}"
+    return f"{v}.{_sign(v)}"
+
+
+def current_user(req: Request):
+    """Angemeldeter Benutzer aus dem signierten Cookie (oder None). Passwortwechsel macht alte Cookies ungültig."""
+    if hasattr(req.state, "user"):
+        return req.state.user
+    u, parts = None, req.cookies.get("stapel", "").split(".")
+    if len(parts) == 4 and parts[2].isdigit() and int(parts[2]) > time.time() \
+            and hmac.compare_digest(parts[3], _sign(".".join(parts[:3]))):
+        with db() as c:
+            r = c.execute("select * from users where id=?", (parts[0],)).fetchone()
+        if r and str(r["gen"]) == parts[1]:
+            u = dict(r)
+    req.state.user = u
+    return u
+
+
+def is_admin(req: Request) -> bool:
+    u = current_user(req)
+    return bool(u and u["role"] == "admin")
+
+
+def need_user(req: Request):
+    u = current_user(req)
+    if not u:
+        raise HTTPException(401, "Nicht angemeldet")
+    return u
 
 
 def need_admin(req: Request):
     if not is_admin(req):
-        raise HTTPException(401, "Nicht angemeldet")
+        raise HTTPException(403 if current_user(req) else 401, "Nur für Admins")
+    return current_user(req)
+
+
+def set_login(resp, req: Request, u):
+    secure = req.headers.get("x-forwarded-proto", req.url.scheme) == "https"
+    resp.set_cookie("stapel", session_token(u), max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax", secure=secure)
+    return resp
 
 
 # ---------- Datenbank ----------
@@ -89,6 +135,12 @@ create table if not exists versions(
   id integer primary key autoincrement, stack_id text not null, name text,
   data text not null, note text default '', created real);
 create index if not exists v_stack on versions(stack_id, created);
+create table if not exists users(
+  id text primary key, username text unique not null, name text not null, pw text not null,
+  role text default 'member', gen integer default 1, created real);
+create table if not exists invites(
+  token text primary key, kind text default 'invite', role text default 'member',
+  user_id text, created_by text, created real, expires real, used integer default 0);
 """
 
 
@@ -105,8 +157,24 @@ def db():
 
 with db() as _c:
     _c.executescript(SCHEMA)
-    if "kind" not in [r["name"] for r in _c.execute("pragma table_info(stacks)")]:
-        _c.execute("alter table stacks add column kind text default 'cards'")
+    _cols = [r["name"] for r in _c.execute("pragma table_info(stacks)")]
+    for _col, _def in (("kind", "text default 'cards'"), ("owner", "text"), ("updated_by", "text")):
+        if _col not in _cols:
+            _c.execute(f"alter table stacks add column {_col} {_def}")
+    # Erster Start mit Benutzerverwaltung: Admin-Konto aus dem bisherigen Passwort anlegen
+    if not _c.execute("select 1 from users limit 1").fetchone():
+        _aid = uuid.uuid4().hex[:10]
+        _c.execute("insert into users values(?,?,?,?,?,1,?)",
+                   (_aid, os.environ.get("STAPEL_ADMIN_USER", "admin").lower(), "Admin", hash_pw(ADMIN_PW), "admin", time.time()))
+        print(f"[stapel] Admin-Konto angelegt: Benutzername „{os.environ.get('STAPEL_ADMIN_USER', 'admin').lower()}“", flush=True)
+    elif os.environ.get("STAPEL_RESET_ADMIN") == "1":
+        _a = _c.execute("select id from users where role='admin' order by created limit 1").fetchone()
+        if _a:
+            _c.execute("update users set pw=?, gen=gen+1 where id=?", (hash_pw(ADMIN_PW), _a["id"]))
+            print("[stapel] Admin-Passwort aus STAPEL_ADMIN_PASSWORD zurückgesetzt", flush=True)
+    _first = _c.execute("select id from users where role='admin' order by created limit 1").fetchone()
+    if _first:
+        _c.execute("update stacks set owner=? where owner is null", (_first["id"],))
 
 SITES = Sites(DATA, MAX_UPLOAD)
 
@@ -132,20 +200,48 @@ def uid() -> str:
     return uuid.uuid4().hex[:10]
 
 
-def get_stack(c, slug: str, req: Request, admin_only=False):
+def can_view(r, u) -> bool:
+    if r["visibility"] in ("public", "unlisted"):
+        return True
+    return bool(u) and (r["visibility"] == "shared" or r["owner"] == u["id"])
+
+
+def can_edit(r, u) -> bool:
+    """Eigene Einträge und alles, was nicht privat ist, dürfen alle Angemeldeten bearbeiten."""
+    return bool(u) and (r["owner"] == u["id"] or r["visibility"] != "private")
+
+
+def can_manage(r, u) -> bool:
+    """Sichtbarkeit, Adresse, Archiv und Löschen: Besitzer und Admins."""
+    return bool(u) and (r["owner"] == u["id"] or u["role"] == "admin")
+
+
+def get_stack(c, slug: str, req: Request, need="view"):
     r = c.execute("select * from stacks where slug=?", (slug,)).fetchone()
-    if not r:
-        raise HTTPException(404, "Stack nicht gefunden")
-    if (admin_only or r["visibility"] == "private") and not is_admin(req):
-        raise HTTPException(404 if not admin_only else 401, "Stack nicht gefunden")
+    u = current_user(req)
+    if not r or not can_view(r, u):
+        raise HTTPException(404, "Nicht gefunden")
+    if need == "edit" and not can_edit(r, u) or need == "manage" and not can_manage(r, u):
+        raise HTTPException(403 if u else 401, "Dafür fehlen dir die Rechte" if u else "Nicht angemeldet")
     return r
 
 
-def meta(r, with_data=False):
+def user_names() -> dict:
+    with db() as c:
+        return {r["id"]: r["name"] for r in c.execute("select id, name from users")}
+
+
+def meta(r, with_data=False, u=None, names=None):
     data = json.loads(r["data"])
-    m = {k: r[k] for k in ("id", "slug", "name", "description", "visibility", "created", "updated")}
+    names = names if names is not None else user_names()
+    m = {k: r[k] for k in ("id", "slug", "name", "description", "visibility", "created", "updated", "owner")}
     m["archived"] = bool(r["archived"])
     m["kind"] = r["kind"] or "cards"
+    m["owner_name"] = names.get(r["owner"], "")
+    m["updated_by_name"] = names.get(r["updated_by"], "")
+    m["mine"] = bool(u and r["owner"] == u["id"])
+    m["can_edit"], m["can_manage"] = can_edit(r, u), can_manage(r, u)
+    m["sites_port"] = SITES_PORT
     if m["kind"] == "site":
         m["count"] = SITES.count(r["id"])
         m["entry"] = SITES.entry(r["id"])
@@ -198,12 +294,15 @@ def clean_data(d) -> dict:
     return {"cards": cards}
 
 
-def create_stack(c, name: str, data: dict, visibility="private", description="", sid=None, kind="cards") -> sqlite3.Row:
+def create_stack(c, name: str, data: dict, visibility="private", description="", sid=None, kind="cards", owner=None) -> sqlite3.Row:
     sid = sid or uid()
     slug = unique_slug(c, name)
     now = time.time()
-    c.execute("insert into stacks(id,slug,name,description,visibility,archived,data,created,updated,kind) values(?,?,?,?,?,0,?,?,?,?)",
-              (sid, slug, name[:120] or "Ohne Titel", description, visibility, json.dumps(data, ensure_ascii=False), now, now, kind))
+    if owner is None:
+        a = c.execute("select id from users where role='admin' order by created limit 1").fetchone()
+        owner = a["id"] if a else None
+    c.execute("insert into stacks(id,slug,name,description,visibility,archived,data,created,updated,kind,owner,updated_by) values(?,?,?,?,?,0,?,?,?,?,?,?)",
+              (sid, slug, name[:120] or "Ohne Titel", description, visibility, json.dumps(data, ensure_ascii=False), now, now, kind, owner, owner))
     return c.execute("select * from stacks where id=?", (sid,)).fetchone()
 
 
@@ -336,6 +435,14 @@ def copy_media(src_id: str, dst_id: str, data_json: str) -> str:
 app = FastAPI(title="Stapel", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+# Websites laufen auf einem eigenen Port: anderer Ursprung, damit deren JavaScript nicht mit Stapel-Rechten handeln kann.
+sites_app = FastAPI(title="Stapel Websites", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@sites_app.get("/")
+def sites_root():
+    return Response("<p>Hier liegen die Websites aus Stapel.</p>", media_type="text/html; charset=utf-8")
+
 
 @app.middleware("http")
 async def same_origin_only(req: Request, call_next):
@@ -362,14 +469,12 @@ async def limit_size(req: Request, call_next):
 @app.post("/api/login")
 async def login(req: Request):
     body = await req.json()
-    if not hmac.compare_digest(str(body.get("password", "")), ADMIN_PW):
+    with db() as c:
+        u = c.execute("select * from users where username=?", (str(body.get("username", "")).strip().lower(),)).fetchone()
+    if not u or not check_pw(str(body.get("password", "")), u["pw"]):
         time.sleep(1)
-        raise HTTPException(401, "Falsches Passwort")
-    exp = str(int(time.time()) + 60 * 60 * 24 * 30)
-    r = JSONResponse({"ok": True})
-    secure = req.headers.get("x-forwarded-proto", req.url.scheme) == "https"
-    r.set_cookie("stapel", f"{exp}.{_sign(exp)}", max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax", secure=secure)
-    return r
+        raise HTTPException(401, "Benutzername oder Passwort falsch")
+    return set_login(JSONResponse({"ok": True}), req, u)
 
 
 @app.post("/api/logout")
@@ -381,47 +486,52 @@ def logout():
 
 @app.get("/api/me")
 def me(req: Request):
-    return {"admin": is_admin(req)}
+    u = current_user(req)
+    return {"user": {k: u[k] for k in ("id", "username", "name", "role")} if u else None, "sites_port": SITES_PORT}
 
 
 @app.get("/api/stacks")
 def stacks(req: Request):
-    admin = is_admin(req)
+    u, names = current_user(req), user_names()
     with db() as c:
-        q = "select * from stacks" + ("" if admin else " where visibility='public' and archived=0") + " order by updated desc"
-        return [meta(r) for r in c.execute(q)]
+        rows = c.execute("select * from stacks order by updated desc").fetchall()
+    if not u:
+        rows = [r for r in rows if r["visibility"] == "public" and not r["archived"]]
+    else:
+        rows = [r for r in rows if can_view(r, u)]
+    return [meta(r, u=u, names=names) for r in rows]
 
 
 @app.post("/api/stacks")
 async def new_stack(req: Request):
-    need_admin(req)
+    u = need_user(req)
     b = await req.json()
     name = str(b.get("name") or "Neuer Stack").strip()[:120]
     if b.get("template") == "site":
         sid = uid()
         SITES.create(sid, name)
         with db() as c:
-            return meta(create_stack(c, name, {}, sid=sid, kind="site"))
+            return meta(create_stack(c, name, {}, sid=sid, kind="site", owner=u["id"]), u=u)
     data = _fix_self_links(template(str(b.get("template", "blank")), name))
     with db() as c:
-        return meta(create_stack(c, name, data))
+        return meta(create_stack(c, name, data, owner=u["id"]), u=u)
 
 
 @app.get("/api/stacks/{slug}")
 def stack(slug: str, req: Request):
     with db() as c:
-        m = meta(get_stack(c, slug, req), with_data=True)
-        m["admin"] = is_admin(req)
-        return m
+        return meta(get_stack(c, slug, req), with_data=True, u=current_user(req))
 
 
 @app.put("/api/stacks/{slug}")
 async def save_stack(slug: str, req: Request):
-    need_admin(req)
+    u = need_user(req)
     b = await req.json()
     with db() as c:
-        r = get_stack(c, slug, req)
-        sets, vals = [], []
+        r = get_stack(c, slug, req, "edit")
+        if any(k in b for k in ("visibility", "slug", "archived")) and not can_manage(r, u):
+            raise HTTPException(403, "Sichtbarkeit, Adresse und Archiv ändert nur, wem der Eintrag gehört")
+        sets, vals = ["updated_by=?"], [u["id"]]
         if "data" in b and r["kind"] != "site":
             snapshot(c, r)
             sets.append("data=?"); vals.append(json.dumps(clean_data(b["data"]), ensure_ascii=False))
@@ -435,17 +545,15 @@ async def save_stack(slug: str, req: Request):
             sets.append("archived=?"); vals.append(1 if b["archived"] else 0)
         if b.get("slug"):
             sets.append("slug=?"); vals.append(unique_slug(c, str(b["slug"]), r["id"]))
-        if sets:
-            sets.append("updated=?"); vals.append(time.time())
-            c.execute(f"update stacks set {','.join(sets)} where id=?", (*vals, r["id"]))
-        return meta(c.execute("select * from stacks where id=?", (r["id"],)).fetchone())
+        sets.append("updated=?"); vals.append(time.time())
+        c.execute(f"update stacks set {','.join(sets)} where id=?", (*vals, r["id"]))
+        return meta(c.execute("select * from stacks where id=?", (r["id"],)).fetchone(), u=u)
 
 
 @app.delete("/api/stacks/{slug}")
 def delete_stack(slug: str, req: Request):
-    need_admin(req)
     with db() as c:
-        r = get_stack(c, slug, req)
+        r = get_stack(c, slug, req, "manage")
         c.execute("delete from stacks where id=?", (r["id"],))
         c.execute("delete from versions where stack_id=?", (r["id"],))
     shutil.rmtree(MEDIA / r["id"], ignore_errors=True)
@@ -455,40 +563,37 @@ def delete_stack(slug: str, req: Request):
 
 @app.post("/api/stacks/{slug}/duplicate")
 def duplicate(slug: str, req: Request):
-    need_admin(req)
+    u = need_user(req)
     with db() as c:
         r = get_stack(c, slug, req)
         nid = uid()
         if r["kind"] == "site":
             SITES.copy(r["id"], nid)
-            return meta(create_stack(c, r["name"] + " (Kopie)", {}, "private", r["description"], nid, "site"))
+            return meta(create_stack(c, r["name"] + " (Kopie)", {}, "private", r["description"], nid, "site", u["id"]), u=u)
         data = json.loads(copy_media(r["id"], nid, r["data"]))
-        return meta(create_stack(c, r["name"] + " (Kopie)", data, "private", r["description"], nid))
+        return meta(create_stack(c, r["name"] + " (Kopie)", data, "private", r["description"], nid, owner=u["id"]), u=u)
 
 
 @app.get("/api/stacks/{slug}/versions")
 def versions(slug: str, req: Request):
-    need_admin(req)
     with db() as c:
-        r = get_stack(c, slug, req)
+        r = get_stack(c, slug, req, "edit")
         return [{"id": v["id"], "created": v["created"], "note": v["note"], "count": len(json.loads(v["data"])["cards"])}
                 for v in c.execute("select * from versions where stack_id=? order by created desc", (r["id"],))]
 
 
 @app.post("/api/stacks/{slug}/versions")
 async def save_version(slug: str, req: Request):
-    need_admin(req)
     b = await req.json()
     with db() as c:
-        snapshot(c, get_stack(c, slug, req), str(b.get("note", ""))[:200], force=True)
+        snapshot(c, get_stack(c, slug, req, "edit"), str(b.get("note", ""))[:200], force=True)
     return {"ok": True}
 
 
 @app.post("/api/stacks/{slug}/versions/{vid}/restore")
 def restore(slug: str, vid: int, req: Request):
-    need_admin(req)
     with db() as c:
-        r = get_stack(c, slug, req)
+        r = get_stack(c, slug, req, "edit")
         v = c.execute("select * from versions where id=? and stack_id=?", (vid, r["id"])).fetchone()
         if not v:
             raise HTTPException(404, "Version nicht gefunden")
@@ -499,24 +604,21 @@ def restore(slug: str, vid: int, req: Request):
 
 @app.get("/api/stacks/{slug}/media")
 def media_list(slug: str, req: Request):
-    need_admin(req)
     with db() as c:
-        return list_media(get_stack(c, slug, req)["id"])
+        return list_media(get_stack(c, slug, req, "edit")["id"])
 
 
 @app.post("/api/stacks/{slug}/media")
 async def media_upload(slug: str, req: Request, files: list[UploadFile] = File(...)):
-    need_admin(req)
     with db() as c:
-        sid = get_stack(c, slug, req)["id"]
+        sid = get_stack(c, slug, req, "edit")["id"]
     return [save_image(sid, await f.read(), f.filename or "") for f in files]
 
 
 @app.delete("/api/stacks/{slug}/media/{name}")
 def media_delete(slug: str, name: str, req: Request):
-    need_admin(req)
     with db() as c:
-        sid = get_stack(c, slug, req)["id"]
+        sid = get_stack(c, slug, req, "edit")["id"]
     p = MEDIA / sid / Path(name).name
     if p.exists():
         p.unlink()
@@ -526,8 +628,8 @@ def media_delete(slug: str, name: str, req: Request):
 @app.get("/media/{sid}/{name}")
 def media_file(sid: str, name: str, req: Request):
     with db() as c:
-        r = c.execute("select visibility from stacks where id=?", (sid,)).fetchone()
-    if not r or (r["visibility"] == "private" and not is_admin(req)):
+        r = c.execute("select visibility, owner from stacks where id=?", (sid,)).fetchone()
+    if not r or not can_view(r, current_user(req)):
         raise HTTPException(404)
     p = MEDIA / Path(sid).name / Path(name).name
     if not p.is_file():
@@ -537,9 +639,8 @@ def media_file(sid: str, name: str, req: Request):
 
 @app.get("/api/stacks/{slug}/export")
 def export(slug: str, req: Request):
-    need_admin(req)
     with db() as c:
-        r = get_stack(c, slug, req)
+        r = get_stack(c, slug, req, "edit")
     if r["kind"] == "site":
         return Response(SITES.zip_bytes(r["id"]), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{r["slug"]}.zip"'})
@@ -559,7 +660,7 @@ def export(slug: str, req: Request):
 async def import_stack(req: Request, file: UploadFile | None = File(None), code: str = Form(""), name: str = Form(""),
                        mode: str = Form("cards")):
     """Importiert: Stapel-Export (.zip), HTML-Seite(n) (.html/.zip), oder einen STAPEL:-Code aus dem Prototyp."""
-    need_admin(req)
+    u = need_user(req)
     nid = uid()
     with db() as c:
         if code.strip():
@@ -567,7 +668,7 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
                 o = json.loads(base64.b64decode(code.strip().removeprefix("STAPEL:")).decode())
             except Exception:
                 raise HTTPException(400, "Code ungültig")
-            return meta(create_stack(c, name or o.get("name", "Importiert"), clean_data({"cards": o.get("cards")}), sid=nid))
+            return meta(create_stack(c, name or o.get("name", "Importiert"), clean_data({"cards": o.get("cards")}), sid=nid, owner=u["id"]), u=u)
         if not file:
             raise HTTPException(400, "Keine Datei")
         raw = await file.read()
@@ -595,7 +696,7 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
                 title = re.sub(r"\s+", " ", t.group(1)).strip() if t and t.group(1).strip() else stem
             except Exception:
                 pass
-            return meta(create_stack(c, name or title, {}, sid=nid, kind="site"))
+            return meta(create_stack(c, name or title, {}, sid=nid, kind="site", owner=u["id"]), u=u)
         files: dict[str, bytes] = {}
         if zipfile.is_zipfile(io.BytesIO(raw)):
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -606,7 +707,7 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
                             (MEDIA / nid).mkdir(parents=True, exist_ok=True)
                             (MEDIA / nid / Path(n).name).write_bytes(z.read(n))
                     txt = json.dumps(o["data"]).replace(f"/media/{o.get('id')}/", f"/media/{nid}/")
-                    return meta(create_stack(c, name or o.get("name", stem), clean_data(json.loads(txt)), "private", o.get("description", ""), nid))
+                    return meta(create_stack(c, name or o.get("name", stem), clean_data(json.loads(txt)), "private", o.get("description", ""), nid, owner=u["id"]), u=u)
                 total = 0
                 for info in z.infolist():
                     if info.is_dir() or "__MACOSX" in info.filename:
@@ -622,22 +723,23 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
         title, cards = import_html_files(files, lambda b, n: save_image(nid, b, n)["url"])
         if not cards:
             raise HTTPException(400, "Keine HTML-Seite gefunden")
-        return meta(create_stack(c, name or title or stem, clean_data({"cards": cards}), sid=nid))
+        return meta(create_stack(c, name or title or stem, clean_data({"cards": cards}), sid=nid, owner=u["id"]), u=u)
 
 
 
 # ---------- Websites ----------
 
-def site_of(c, slug, req, admin_only=True):
-    r = get_stack(c, slug, req, admin_only=admin_only)
+def site_of(c, slug, req):
+    r = get_stack(c, slug, req, "edit")
     if r["kind"] != "site":
         raise HTTPException(400, "Das ist keine Website")
     return r
 
 
-def touch(sid):
+def touch(sid, req=None):
+    u = current_user(req) if req else None
     with db() as c:
-        c.execute("update stacks set updated=? where id=?", (time.time(), sid))
+        c.execute("update stacks set updated=?, updated_by=coalesce(?, updated_by) where id=?", (time.time(), u and u["id"], sid))
 
 
 def _site_call(fn, *a):
@@ -675,7 +777,7 @@ async def site_upload(slug: str, req: Request, files: list[UploadFile] = File(..
         else:
             _site_call(SITES.write, r["id"], target, raw)
             n += 1
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True, "count": n}
 
 
@@ -698,7 +800,7 @@ async def site_save(slug: str, req: Request):
         raise HTTPException(400, "Nur Textdateien lassen sich hier speichern")
     SITES.backup(r["id"], "automatisch")
     _site_call(SITES.write, r["id"], path, str(b.get("content", "")).encode("utf-8"))
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True}
 
 
@@ -718,7 +820,7 @@ async def site_move(slug: str, req: Request):
         r = site_of(c, slug, req)
     SITES.backup(r["id"], "automatisch")
     _site_call(SITES.move, r["id"], str(b.get("from", "")), str(b.get("to", "")))
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True}
 
 
@@ -728,7 +830,7 @@ def site_delete(slug: str, path: str, req: Request):
         r = site_of(c, slug, req)
     SITES.backup(r["id"], "automatisch")
     _site_call(SITES.delete, r["id"], path)
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True}
 
 
@@ -742,7 +844,7 @@ async def site_replace(slug: str, req: Request, file: UploadFile = File(...)):
         raise HTTPException(400, "Bitte eine .zip hochladen")
     SITES.backup(r["id"], "vor dem Ersetzen", force=True)
     n = _site_call(SITES.extract, r["id"], raw, "", True)
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True, "count": n}
 
 
@@ -767,7 +869,7 @@ def site_restore(slug: str, bid: str, req: Request):
     with db() as c:
         r = site_of(c, slug, req)
     _site_call(SITES.restore, r["id"], bid)
-    touch(r["id"])
+    touch(r["id"], req)
     return {"ok": True}
 
 
@@ -781,41 +883,167 @@ def site_to_cards(slug: str, req: Request):
         title, cards = import_html_files(files, lambda b, n: save_image(nid, b, n)["url"])
         if not cards:
             raise HTTPException(400, "Keine HTML-Seite gefunden")
-        return meta(create_stack(c, r["name"] + " (Karten)", clean_data({"cards": cards}), sid=nid))
+        u = current_user(req)
+        return meta(create_stack(c, r["name"] + " (Karten)", clean_data({"cards": cards}), sid=nid, owner=u["id"]), u=u)
+
+
+
+# ---------- Benutzer & Einladungen ----------
+
+def user_out(r, counts=None):
+    d = {k: r[k] for k in ("id", "username", "name", "role", "created")}
+    if counts is not None:
+        d["stacks"] = counts.get(r["id"], 0)
+    return d
+
+
+def check_username(c, name: str, own_id=None) -> str:
+    n = name.strip().lower()
+    if not USERNAME_RE.fullmatch(n):
+        raise HTTPException(400, "Benutzername: 2–32 Zeichen, nur a–z, 0–9, Punkt, Strich, Unterstrich")
+    r = c.execute("select id from users where username=?", (n,)).fetchone()
+    if r and r["id"] != own_id:
+        raise HTTPException(409, "Den Benutzernamen gibt es schon")
+    return n
+
+
+def check_password(pw: str) -> str:
+    if len(pw) < 8:
+        raise HTTPException(400, "Das Passwort braucht mindestens 8 Zeichen")
+    return pw
+
+
+@app.put("/api/me")
+async def update_me(req: Request):
+    u = need_user(req)
+    b = await req.json()
+    resp = JSONResponse({"ok": True})
+    with db() as c:
+        if b.get("name") is not None:
+            c.execute("update users set name=? where id=?", (str(b["name"]).strip()[:60] or u["username"], u["id"]))
+        if b.get("username"):
+            c.execute("update users set username=? where id=?", (check_username(c, str(b["username"]), u["id"]), u["id"]))
+        if b.get("password_new"):
+            if not check_pw(str(b.get("password_old", "")), u["pw"]):
+                time.sleep(1)
+                raise HTTPException(400, "Das bisherige Passwort stimmt nicht")
+            c.execute("update users set pw=?, gen=gen+1 where id=?", (hash_pw(check_password(str(b["password_new"]))), u["id"]))
+        nu = c.execute("select * from users where id=?", (u["id"],)).fetchone()
+    return set_login(resp, req, nu)  # neues Cookie, alte Sitzungen anderswo sind nach Passwortwechsel abgemeldet
+
+
+@app.get("/api/users")
+def list_users(req: Request):
+    need_admin(req)
+    with db() as c:
+        counts = {r["owner"]: r["n"] for r in c.execute("select owner, count(*) n from stacks group by owner")}
+        return [user_out(r, counts) for r in c.execute("select * from users order by created")]
+
+
+@app.put("/api/users/{user_id}")
+async def update_user(user_id: str, req: Request):
+    me_ = need_admin(req)
+    b = await req.json()
+    with db() as c:
+        if b.get("role") in ("admin", "member"):
+            if user_id == me_["id"] and b["role"] != "admin":
+                raise HTTPException(400, "Du kannst dir die Admin-Rechte nicht selbst nehmen")
+            c.execute("update users set role=? where id=?", (b["role"], user_id))
+    return {"ok": True}
+
+
+@app.delete("/api/users/{user_id}")
+def delete_user(user_id: str, req: Request):
+    me_ = need_admin(req)
+    if user_id == me_["id"]:
+        raise HTTPException(400, "Dein eigenes Konto kannst du nicht löschen")
+    with db() as c:
+        c.execute("update stacks set owner=? where owner=?", (me_["id"], user_id))  # Inhalte gehen an dich über
+        c.execute("delete from invites where user_id=?", (user_id,))
+        c.execute("delete from users where id=?", (user_id,))
+    return {"ok": True}
+
+
+def new_invite(c, kind, role, user_id, creator) -> str:
+    t = secrets.token_urlsafe(18)
+    c.execute("insert into invites values(?,?,?,?,?,?,?,0)", (t, kind, role, user_id, creator, time.time(), time.time() + 7 * 86400))
+    return t
+
+
+@app.post("/api/users/{user_id}/reset")
+def reset_link(user_id: str, req: Request):
+    me_ = need_admin(req)
+    with db() as c:
+        if not c.execute("select 1 from users where id=?", (user_id,)).fetchone():
+            raise HTTPException(404, "Benutzer nicht gefunden")
+        c.execute("delete from invites where kind='reset' and user_id=? and used=0", (user_id,))
+        return {"token": new_invite(c, "reset", "", user_id, me_["id"])}
+
+
+@app.get("/api/invites")
+def list_invites(req: Request):
+    need_admin(req)
+    with db() as c:
+        return [dict(r) for r in c.execute("select token, kind, role, user_id, created, expires from invites where used=0 and expires>? order by created desc", (time.time(),))]
+
+
+@app.post("/api/invites")
+async def create_invite(req: Request):
+    me_ = need_admin(req)
+    b = await req.json()
+    with db() as c:
+        return {"token": new_invite(c, "invite", "admin" if b.get("role") == "admin" else "member", None, me_["id"])}
+
+
+@app.delete("/api/invites/{token}")
+def revoke_invite(token: str, req: Request):
+    need_admin(req)
+    with db() as c:
+        c.execute("delete from invites where token=?", (token,))
+    return {"ok": True}
+
+
+def valid_invite(c, token):
+    r = c.execute("select * from invites where token=? and used=0 and expires>?", (token, time.time())).fetchone()
+    if not r:
+        raise HTTPException(404, "Dieser Link ist abgelaufen oder wurde schon benutzt")
+    return r
+
+
+@app.get("/api/invite/{token}")
+def invite_info(token: str):
+    with db() as c:
+        r = valid_invite(c, token)
+        u = c.execute("select username, name from users where id=?", (r["user_id"],)).fetchone() if r["user_id"] else None
+    return {"kind": r["kind"], "role": r["role"], "username": u["username"] if u else "", "name": u["name"] if u else ""}
+
+
+@app.post("/api/invite/{token}")
+async def accept_invite(token: str, req: Request):
+    b = await req.json()
+    pw = check_password(str(b.get("password", "")))
+    with db() as c:
+        r = valid_invite(c, token)
+        if r["kind"] == "reset":
+            c.execute("update users set pw=?, gen=gen+1 where id=?", (hash_pw(pw), r["user_id"]))
+            uid_ = r["user_id"]
+        else:
+            uname = check_username(c, str(b.get("username", "")))
+            uid_ = uid()
+            c.execute("insert into users values(?,?,?,?,?,1,?)",
+                      (uid_, uname, str(b.get("name", "")).strip()[:60] or uname, hash_pw(pw), r["role"], time.time()))
+        c.execute("update invites set used=1 where token=?", (token,))
+        u = c.execute("select * from users where id=?", (uid_,)).fetchone()
+    return set_login(JSONResponse({"ok": True}), req, u)
 
 
 @app.get("/w/{slug}")
-def site_root(slug: str):
-    return RedirectResponse(f"/w/{slug}/", 308)
-
-
 @app.get("/w/{slug}/{path:path}")
-def site_serve(slug: str, path: str, req: Request):
-    with db() as c:
-        r = c.execute("select * from stacks where slug=? and kind='site'", (slug,)).fetchone()
-    if not r or (r["visibility"] == "private" and not is_admin(req)):
-        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
-    try:
-        p = SITES.path(r["id"], path)
-    except ValueError:
-        raise HTTPException(404)
-    if p.is_dir():
-        if path and not path.endswith("/"):
-            return RedirectResponse(f"/w/{slug}/{path}/", 308)
-        for idx in ("index.html", "index.htm"):
-            if (p / idx).is_file():
-                p = p / idx
-                break
-        else:
-            if not path:
-                e = SITES.entry(r["id"])
-                if e:
-                    return RedirectResponse(f"/w/{slug}/{e}", 307)
-            return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
-    if not p.is_file():
-        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
-    return FileResponse(p, headers={"Cache-Control": "no-cache"})
-
+def site_redirect(slug: str, req: Request, path: str = ""):
+    """Alte Links: Websites liegen auf eigenem Port."""
+    host = (req.headers.get("x-forwarded-host") or req.headers.get("host", "")).rsplit(":", 1)[0]
+    q = f"?{req.url.query}" if req.url.query else ""
+    return RedirectResponse(f"{req.url.scheme}://{host}:{SITES_PORT}/w/{slug}/{path}{q}", 307)
 
 @app.get("/site/{slug}")
 def site_manager(slug: str):
@@ -846,6 +1074,51 @@ def stack_page(slug: str, n: str = ""):
     return page("stack.html")
 
 
+@app.get("/konto")
+def account_page():
+    return page("konto.html")
+
+
+@app.get("/einladung/{token}")
+def invite_page(token: str):
+    return page("invite.html")
+
+
 @app.get("/healthz")
 def health():
     return {"ok": True}
+
+
+@sites_app.get("/w/{slug}")
+def site_root(slug: str):
+    return RedirectResponse(f"/w/{slug}/", 308)
+
+
+@sites_app.get("/w/{slug}/{path:path}")
+def site_serve(slug: str, path: str, req: Request):
+    with db() as c:
+        r = c.execute("select * from stacks where slug=? and kind='site'", (slug,)).fetchone()
+    if not r or not can_view(r, current_user(req)):
+        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    try:
+        p = SITES.path(r["id"], path)
+    except ValueError:
+        raise HTTPException(404)
+    if p.is_dir():
+        if path and not path.endswith("/"):
+            return RedirectResponse(f"/w/{slug}/{path}/", 308)
+        for idx in ("index.html", "index.htm"):
+            if (p / idx).is_file():
+                p = p / idx
+                break
+        else:
+            if not path:
+                e = SITES.entry(r["id"])
+                if e:
+                    return RedirectResponse(f"/w/{slug}/{e}", 307)
+            return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    if not p.is_file():
+        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+

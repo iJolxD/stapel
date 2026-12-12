@@ -7,7 +7,9 @@ services:
     restart: unless-stopped
     ports:
       - "8090:8000"
+      - "8091:8001"
     environment:
+      STAPEL_SITES_PORT: "8091"
       STAPEL_ADMIN_PASSWORD: "bitte-aendern"
       # STAPEL_SECRET: "langer-zufallswert"   # optional, sonst wird einer in /data erzeugt
       # STAPEL_MAX_UPLOAD_MB: "50"

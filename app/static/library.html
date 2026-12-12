@@ -47,8 +47,8 @@
   <div class="sp"></div>
   <span id="adminBtns" style="display:none">
     <button class="ui" id="upBtn">Hochladen</button>
-    <button class="ui pri" id="newBtn">+ Neuer Stack</button>
-    <button class="ui hide-m" id="logout">Abmelden</button>
+    <button class="ui pri" id="newBtn">+ Neu</button>
+    <a class="ui" id="meBtn" href="/konto" title="Dein Konto"></a>
   </span>
   <a class="ui" id="loginBtn" href="/login" hidden>Anmelden</a>
 </header>
@@ -57,7 +57,7 @@
   <div class="bar">
     <input class="f" id="q" type="search" placeholder="Stacks durchsuchen …" aria-label="Stacks durchsuchen">
     <div class="seg" id="filter" hidden>
-      <button data-f="all" class="on">Alle</button><button data-f="public">Öffentlich</button><button data-f="unlisted">Nur mit Link</button><button data-f="private">Privat</button><button data-f="archived">Archiv</button>
+      <button data-f="all" class="on">Alle</button><button data-f="mine">Meine</button><button data-f="shared">Gemeinsam</button><button data-f="public">Öffentlich</button><button data-f="archived">Archiv</button>
     </div>
   </div>
   <div class="grid" id="grid"></div>
@@ -66,7 +66,7 @@
 <div class="menu" id="menu"></div>
 
 <div class="ov" id="newOv"><form class="dlg" id="newForm">
-  <div class="ih"><h3>Neuer Stack</h3><button type="button" class="x" data-close aria-label="Schließen">×</button></div>
+  <div class="ih"><h3>Neu anlegen</h3><button type="button" class="x" data-close aria-label="Schließen">×</button></div>
   <label>Name<input class="f" id="newName" required placeholder="z. B. Reparatur-Handbuch"></label>
   <label>Vorlage</label>
   <div class="tpl" id="tpl">

@@ -4,10 +4,18 @@ HyperCard fürs heutige Web: **Stacks** aus **Karten**, auf denen Texte, Buttons
 
 ## Was drin ist
 
+- **Benutzer**: Konten mit Benutzername und Passwort, eingeladen per Link (7 Tage gültig, einmal benutzbar). Rollen *Admin* und *Mitglied*. Unter `/konto`: Profil, Passwort, und für Admins Benutzerliste, Einladungen und Passwort-Links.
+- **Sichtbarkeit** pro Stack oder Website:
+  - *Privat*: nur der Besitzer
+  - *Gemeinsam*: alle mit Konto sehen und bearbeiten
+  - *Nur mit Link*: jeder mit Link sieht, Angemeldete bearbeiten
+  - *Öffentlich*: steht für alle in der Bibliothek, Angemeldete bearbeiten
+  
+  Sichtbarkeit, Adresse, Archiv und Löschen ändern nur Besitzer und Admins.
+
 - **Bibliothek** (`/`): alle Stacks mit Vorschau, Suche, Filter nach Sichtbarkeit, Archiv. Menü pro Stack: Bearbeiten, Duplizieren, Exportieren, Archivieren, Löschen.
 - **Neuer Stack** aus Vorlagen: Leer, Linksammlung, Notizbuch, Präsentation.
 - **Echte Adressen**: `/s/<stack>` und `/s/<stack>/<kartennummer>`, Browser-Zurück funktioniert.
-- **Sichtbarkeit** pro Stack: *Privat* (nur du), *Nur mit Link*, *Öffentlich* (steht in der Bibliothek).
 - **Einbetten**: `/embed/<stack>` ohne Kopfzeile, z. B. per `<iframe>` in eine Homepage.
 - **Inhaltsverzeichnis** (Taste `T`): alle Karten als Miniaturen, gruppiert nach **Kapiteln**.
 - **Mediathek** pro Stack: Upload mehrerer Bilder, automatisch verkleinert (WebP). Animierte GIFs bleiben animiert. Bilder lassen sich auch als Kartenhintergrund setzen.
@@ -18,7 +26,7 @@ HyperCard fürs heutige Web: **Stacks** aus **Karten**, auf denen Texte, Buttons
   - Umbenennen, Verschieben, Löschen, neue Dateien und Ordner
   - Sicherungen: automatisch vor Änderungen (höchstens alle 30 Minuten, die letzten 15), dazu „Jetzt sichern“ und Wiederherstellen
   - ganze Website per ZIP ersetzen, exportieren, oder als Karten-Stack kopieren
-  - Hinweis: Websites laufen unter derselben Adresse wie Stapel. Lade nur Seiten hoch, denen du vertraust – deren JavaScript läuft mit deinen Rechten.
+  - Websites laufen auf einem **eigenen Port** (im Container 8001). Dadurch kann JavaScript in hochgeladenen Seiten nicht im Namen eines angemeldeten Benutzers in Stapel handeln.
 - **Import**:
   - einzelne **HTML-Seite** oder **ZIP mit mehreren Seiten**: Jede Seite wird zu einer Karte. Links zwischen den Seiten werden zu Buttons, externe Links zu Link-Kacheln, lokale Bilder landen in der Mediathek. `bgcolor` und `background` werden übernommen, Unterordner werden zu Kapiteln. Was nicht auf eine Karte passt, kommt auf Folgekarten.
   - **Stapel-Export** (`.stapel.zip`), also Backup und Umzug mit Bildern.
@@ -70,7 +78,10 @@ docker compose up -d --build
 
 | Variable | Bedeutung |
 |---|---|
-| `STAPEL_ADMIN_PASSWORD` | Passwort zum Anmelden. Fehlt es, wird eins erzeugt und in `/data/admin-password.txt` sowie im Log ausgegeben. |
+| `STAPEL_ADMIN_PASSWORD` | Passwort für das erste Konto `admin` beim allerersten Start. Fehlt es, wird eins erzeugt und in `/data/admin-password.txt` sowie im Log ausgegeben. Danach ändert man es unter `/konto`. |
+| `STAPEL_ADMIN_USER` | Benutzername des ersten Kontos (Standard `admin`). |
+| `STAPEL_RESET_ADMIN` | Auf `1` setzen, falls das Admin-Passwort vergessen ist: Beim Start wird es auf `STAPEL_ADMIN_PASSWORD` zurückgesetzt. Danach wieder entfernen. |
+| `STAPEL_SITES_PORT` | Äußerer Port, unter dem die Websites erreichbar sind (Standard 8001). Muss zur Port-Zuordnung passen. |
 | `STAPEL_SECRET` | Schlüssel für Login-Cookies. Fehlt er, wird einer in `/data/secret.key` angelegt. |
 | `STAPEL_MAX_UPLOAD_MB` | Maximale Upload-Größe, Standard 50. |
 
@@ -87,7 +98,7 @@ Für ein Backup reicht ein Snapshot des Datasets. Einzelne Stacks lassen sich zu
 
 ```sh
 pip install -r requirements.txt
-STAPEL_DATA=./data STAPEL_ADMIN_PASSWORD=test uvicorn app.main:app --reload --port 8090
+STAPEL_DATA=./data STAPEL_ADMIN_PASSWORD=test python -m app.run   # Stapel auf :8000, Websites auf :8001
 ```
 
 Aufbau:
@@ -105,4 +116,3 @@ Aufbau:
 - **Hintergründe** wie bei HyperCard: gemeinsame Elemente für viele Karten.
 - **Link-Vorschau**: Titel, Beschreibung und Bild einer URL automatisch holen.
 - Markdown in Textfeldern
-- Mehrere Benutzer (dann Websites auf eigenen Port/Hostnamen auslagern)

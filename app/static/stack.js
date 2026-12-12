@@ -1,5 +1,5 @@
 {
-const {esc, api, toast, ago, VIS, paint, miniHTML, logo, okImg} = Stapel;
+const {esc, api, toast, ago, VIS, paint, miniHTML, logo, okImg, sitesBase} = Stapel;
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 12);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -30,8 +30,8 @@ async function load() {
     document.body.innerHTML = `<div class="msg"><div><h1>Nicht gefunden</h1><p>Diesen Stack gibt es nicht, oder er ist privat.</p><p><a class="ui" href="/login?next=${encodeURIComponent(location.pathname)}">Anmelden</a> <a class="ui" href="/">Zur Bibliothek</a></p></div></div>`;
     return;
   }
-  if (st.kind === 'site') { location.replace(`/w/${encodeURIComponent(st.slug)}/`); return; }
-  D = st.data; admin = st.admin && !embed;
+  if (st.kind === 'site') { location.replace(`${sitesBase(st.sites_port)}/w/${encodeURIComponent(st.slug)}/`); return; }
+  D = st.data; admin = st.can_edit && !embed;
   $('#modes').hidden = !admin;
   if (admin && new URLSearchParams(location.search).get('edit')) mode = 'edit';
   history.replaceState({c: cur}, '', `${base()}/${cur + 1}`);
@@ -148,8 +148,8 @@ function renderInsp() {
     <hr><div class="ih"><h3>Stack</h3></div>
     <label>Name<input class="f" data-st="name" value="${esc(st.name)}"></label>
     <label>Beschreibung<textarea class="f" data-st="description" rows="2">${esc(st.description)}</textarea></label>
-    <label>Adresse<input class="f" data-st="slug" value="${esc(st.slug)}"></label>
-    <div class="lbl">Sichtbarkeit</div><div style="margin-top:6px">${seg('visibility', [['private', 'Privat'], ['unlisted', 'Nur mit Link'], ['public', 'Öffentlich']], st.visibility, 'data-vis')}</div>
+    ${st.can_manage ? `<label>Adresse<input class="f" data-st="slug" value="${esc(st.slug)}"></label>
+    <div class="lbl">Sichtbarkeit</div><div style="margin-top:6px">${seg('visibility', [['private', 'Privat'], ['shared', 'Gemeinsam'], ['unlisted', 'Nur mit Link'], ['public', 'Öffentlich']], st.visibility, 'data-vis')}</div>` : `<p class="hint">Gehört ${esc(st.owner_name)} · ${VIS[st.visibility]}</p>`}
     <div class="acts"><button data-do="media">Mediathek</button><button data-do="versions">Versionen</button><a href="/api/stacks/${esc(st.slug)}/export">Exportieren</a></div>
     <p class="hint">Element anklicken zum Einstellen, ziehen zum Verschieben, gelbe Ecke zum Skalieren. Pfeiltasten schieben fein (mit Shift grob), Entf löscht, ⌘Z / Strg+Z macht rückgängig.</p>`;
   }
@@ -275,8 +275,9 @@ $('#pall').addEventListener('click', ev => { const b = ev.target.closest('[data-
 
 function openShare() {
   const o = location.origin, s = encodeURIComponent(st.slug);
-  $('#shVis').innerHTML = admin ? `<div class="row" style="margin-top:0"><span>Sichtbarkeit</span>${seg('visibility', [['private', 'Privat'], ['unlisted', 'Nur mit Link'], ['public', 'Öffentlich']], st.visibility, 'data-vis')}</div>
-    <p style="margin-top:8px">${st.visibility === 'private' ? 'Privat: Nur du siehst diesen Stack. Stell ihn auf „Nur mit Link“, damit andere den Link öffnen können.' : st.visibility === 'unlisted' ? 'Jeder mit dem Link kann ihn ansehen; in der Bibliothek erscheint er nicht.' : 'Öffentlich: steht in der Bibliothek.'}</p>` : '';
+  const VTXT = {private: 'Privat: Nur du siehst diesen Stack.', shared: 'Gemeinsam: Alle mit Konto sehen und bearbeiten ihn.', unlisted: 'Jeder mit dem Link kann ihn ansehen; Angemeldete können ihn bearbeiten.', public: 'Öffentlich: steht für alle in der Bibliothek; Angemeldete können ihn bearbeiten.'};
+  $('#shVis').innerHTML = st.can_manage && !embed ? `<div class="row" style="margin-top:0"><span>Sichtbarkeit</span>${seg('visibility', [['private', 'Privat'], ['shared', 'Gemeinsam'], ['unlisted', 'Nur mit Link'], ['public', 'Öffentlich']], st.visibility, 'data-vis')}</div>
+    <p style="margin-top:8px">${VTXT[st.visibility] || ''}</p>` : '';
   $('#shUrl').value = `${o}/s/${s}`; $('#shCard').value = `${o}/s/${s}/${cur + 1}`;
   $('#shEmb').value = `<iframe src="${o}/embed/${s}" width="800" height="560" style="border:0;border-radius:12px" loading="lazy"></iframe>`;
   openOv('#shareOv');

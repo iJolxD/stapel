@@ -52,7 +52,8 @@ window.Stapel = (() => {
   function toast(t) { const n = document.getElementById('toast'); if (!n) return; n.textContent = t; n.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => n.classList.remove('on'), 2800); }
   const ago = ts => { const s = Date.now() / 1000 - ts; if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.round(s / 60)} Min.`; if (s < 86400) return `vor ${Math.round(s / 3600)} Std.`;
     return new Date(ts * 1000).toLocaleDateString('de-DE', {day: 'numeric', month: 'short', year: 'numeric'}); };
-  const VIS = {private: 'Privat', unlisted: 'Nur mit Link', public: 'Öffentlich'};
+  const VIS = {private: 'Privat', shared: 'Gemeinsam', unlisted: 'Nur mit Link', public: 'Öffentlich'};
+  const sitesBase = port => `${location.protocol}//${location.hostname}:${port || 8001}`;
   const logo = `<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="7" y="2" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".35"/><rect x="5" y="6" width="16" height="12" rx="3" fill="var(--bg)" stroke="currentColor" stroke-width="1.6" opacity=".7"/><rect x="3" y="10" width="16" height="12" rx="3" fill="#ffe600" stroke="#141414" stroke-width="1.6"/></svg>`;
-  return {esc, safeUrl, host, okImg, isDark, elHTML, paint, miniHTML, api, toast, ago, VIS, logo};
+  return {esc, safeUrl, host, okImg, isDark, elHTML, paint, miniHTML, api, toast, ago, VIS, logo, sitesBase};
 })();
