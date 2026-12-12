@@ -33,6 +33,11 @@
 .tpl button.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
 .drop{border:1.5px dashed var(--line);border-radius:14px;padding:26px;text-align:center;color:var(--mute);margin-top:6px}
 .drop.over{border-color:var(--ink);background:var(--soft)}
+.sitethumb{background:#fff}.sitethumb iframe{width:1280px;height:800px;border:0;transform:scale(var(--s,.2));transform-origin:0 0;pointer-events:none}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:8px}
+.modes label{margin:0;display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--ink);font-weight:400;cursor:pointer}
+.modes label:has(input:checked){border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.modes b{display:block;font-size:15px}.modes span{font-size:13px;color:var(--mute)}.modes input{margin-top:4px}
 .emptyl{padding:60px 0;text-align:center;color:var(--mute)}
 </style>
 </head>
@@ -69,13 +74,18 @@
     <button type="button" data-t="links"><b>Linksammlung</b><span>Übersicht + Themenkarten</span></button>
     <button type="button" data-t="notebook"><b>Notizbuch</b><span>Beschreibbare Seiten</span></button>
     <button type="button" data-t="slides"><b>Präsentation</b><span>Titel, Punkte, Schluss</span></button>
+    <button type="button" data-t="site"><b>Website</b><span>Eigene HTML-Dateien</span></button>
   </div>
   <div class="btns"><button class="ui pri" type="submit">Anlegen</button></div>
 </form></div>
 
 <div class="ov" id="upOv"><div class="dlg">
   <div class="ih"><h3>Hochladen & Importieren</h3><button class="x" data-close aria-label="Schließen">×</button></div>
-  <p>HTML-Seite oder ZIP mit mehreren Seiten: Jede Seite wird zu einer Karte, Links zwischen den Seiten zu Buttons, Bilder landen in der Mediathek. Auch Stapel-Exporte (.stapel.zip) lassen sich hier wieder einspielen.</p>
+  <p>Eine HTML-Seite oder eine ZIP mit mehreren Seiten. Auch Stapel-Exporte (.stapel.zip) lassen sich hier wieder einspielen.</p>
+  <div class="modes">
+    <label><input type="radio" name="upMode" value="site" checked><div><b>Als Website hosten</b><span>Wird unverändert ausgeliefert, Dateien lassen sich später ergänzen.</span></div></label>
+    <label><input type="radio" name="upMode" value="cards"><div><b>In Karten umwandeln</b><span>Jede Seite wird eine Karte, Links werden Buttons.</span></div></label>
+  </div>
   <label class="drop" id="drop">Datei hierher ziehen oder <u>auswählen</u><input type="file" id="upFile" accept=".zip,.html,.htm" hidden></label>
   <label>Name (optional)<input class="f" id="upName" placeholder="Wird sonst aus dem Titel übernommen"></label>
   <hr>

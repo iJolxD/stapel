@@ -30,6 +30,7 @@ async function load() {
     document.body.innerHTML = `<div class="msg"><div><h1>Nicht gefunden</h1><p>Diesen Stack gibt es nicht, oder er ist privat.</p><p><a class="ui" href="/login?next=${encodeURIComponent(location.pathname)}">Anmelden</a> <a class="ui" href="/">Zur Bibliothek</a></p></div></div>`;
     return;
   }
+  if (st.kind === 'site') { location.replace(`/w/${encodeURIComponent(st.slug)}/`); return; }
   D = st.data; admin = st.admin && !embed;
   $('#modes').hidden = !admin;
   if (admin && new URLSearchParams(location.search).get('edit')) mode = 'edit';

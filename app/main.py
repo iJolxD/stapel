@@ -16,11 +16,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from .importer import import_html_files
+from .sites import Sites
 
 DATA = Path(os.environ.get("STAPEL_DATA", "/data"))
 MEDIA = DATA / "media"
@@ -104,6 +105,10 @@ def db():
 
 with db() as _c:
     _c.executescript(SCHEMA)
+    if "kind" not in [r["name"] for r in _c.execute("pragma table_info(stacks)")]:
+        _c.execute("alter table stacks add column kind text default 'cards'")
+
+SITES = Sites(DATA, MAX_UPLOAD)
 
 
 def slugify(s: str) -> str:
@@ -140,6 +145,11 @@ def meta(r, with_data=False):
     data = json.loads(r["data"])
     m = {k: r[k] for k in ("id", "slug", "name", "description", "visibility", "created", "updated")}
     m["archived"] = bool(r["archived"])
+    m["kind"] = r["kind"] or "cards"
+    if m["kind"] == "site":
+        m["count"] = SITES.count(r["id"])
+        m["entry"] = SITES.entry(r["id"])
+        return m
     m["count"] = len(data.get("cards", []))
     if with_data:
         m["data"] = data
@@ -188,12 +198,12 @@ def clean_data(d) -> dict:
     return {"cards": cards}
 
 
-def create_stack(c, name: str, data: dict, visibility="private", description="", sid=None) -> sqlite3.Row:
+def create_stack(c, name: str, data: dict, visibility="private", description="", sid=None, kind="cards") -> sqlite3.Row:
     sid = sid or uid()
     slug = unique_slug(c, name)
     now = time.time()
-    c.execute("insert into stacks values(?,?,?,?,?,0,?,?,?)",
-              (sid, slug, name[:120] or "Ohne Titel", description, visibility, json.dumps(data, ensure_ascii=False), now, now))
+    c.execute("insert into stacks(id,slug,name,description,visibility,archived,data,created,updated,kind) values(?,?,?,?,?,0,?,?,?,?)",
+              (sid, slug, name[:120] or "Ohne Titel", description, visibility, json.dumps(data, ensure_ascii=False), now, now, kind))
     return c.execute("select * from stacks where id=?", (sid,)).fetchone()
 
 
@@ -328,6 +338,20 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.middleware("http")
+async def same_origin_only(req: Request, call_next):
+    """Schreibende API-Aufrufe nur von Stapel selbst, nicht von fremden Seiten (CSRF-Schutz)."""
+    if req.method in ("POST", "PUT", "PATCH", "DELETE") and req.url.path.startswith("/api/"):
+        origin = req.headers.get("origin")
+        if origin and origin != "null":
+            host = req.headers.get("x-forwarded-host") or req.headers.get("host", "")
+            if origin.split("://", 1)[-1] != host:
+                return JSONResponse({"detail": "Fremder Ursprung"}, 403)
+        elif origin == "null":
+            return JSONResponse({"detail": "Fremder Ursprung"}, 403)
+    return await call_next(req)
+
+
+@app.middleware("http")
 async def limit_size(req: Request, call_next):
     cl = req.headers.get("content-length")
     if cl and cl.isdigit() and int(cl) > MAX_UPLOAD:
@@ -373,6 +397,11 @@ async def new_stack(req: Request):
     need_admin(req)
     b = await req.json()
     name = str(b.get("name") or "Neuer Stack").strip()[:120]
+    if b.get("template") == "site":
+        sid = uid()
+        SITES.create(sid, name)
+        with db() as c:
+            return meta(create_stack(c, name, {}, sid=sid, kind="site"))
     data = _fix_self_links(template(str(b.get("template", "blank")), name))
     with db() as c:
         return meta(create_stack(c, name, data))
@@ -393,7 +422,7 @@ async def save_stack(slug: str, req: Request):
     with db() as c:
         r = get_stack(c, slug, req)
         sets, vals = [], []
-        if "data" in b:
+        if "data" in b and r["kind"] != "site":
             snapshot(c, r)
             sets.append("data=?"); vals.append(json.dumps(clean_data(b["data"]), ensure_ascii=False))
         if "name" in b:
@@ -420,6 +449,7 @@ def delete_stack(slug: str, req: Request):
         c.execute("delete from stacks where id=?", (r["id"],))
         c.execute("delete from versions where stack_id=?", (r["id"],))
     shutil.rmtree(MEDIA / r["id"], ignore_errors=True)
+    SITES.remove_all(r["id"])
     return {"ok": True}
 
 
@@ -429,6 +459,9 @@ def duplicate(slug: str, req: Request):
     with db() as c:
         r = get_stack(c, slug, req)
         nid = uid()
+        if r["kind"] == "site":
+            SITES.copy(r["id"], nid)
+            return meta(create_stack(c, r["name"] + " (Kopie)", {}, "private", r["description"], nid, "site"))
         data = json.loads(copy_media(r["id"], nid, r["data"]))
         return meta(create_stack(c, r["name"] + " (Kopie)", data, "private", r["description"], nid))
 
@@ -507,6 +540,9 @@ def export(slug: str, req: Request):
     need_admin(req)
     with db() as c:
         r = get_stack(c, slug, req)
+    if r["kind"] == "site":
+        return Response(SITES.zip_bytes(r["id"]), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{r["slug"]}.zip"'})
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("stapel.json", json.dumps({"format": "stapel/1", "id": r["id"], "name": r["name"], "description": r["description"],
@@ -520,7 +556,8 @@ def export(slug: str, req: Request):
 
 
 @app.post("/api/import")
-async def import_stack(req: Request, file: UploadFile | None = File(None), code: str = Form(""), name: str = Form("")):
+async def import_stack(req: Request, file: UploadFile | None = File(None), code: str = Form(""), name: str = Form(""),
+                       mode: str = Form("cards")):
     """Importiert: Stapel-Export (.zip), HTML-Seite(n) (.html/.zip), oder einen STAPEL:-Code aus dem Prototyp."""
     need_admin(req)
     nid = uid()
@@ -536,6 +573,29 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
         raw = await file.read()
         fname = file.filename or "import"
         stem = re.sub(r"(\.stapel)?\.(zip|html?)$", "", fname, flags=re.I)
+        if mode == "site":
+            is_zip = zipfile.is_zipfile(io.BytesIO(raw))
+            if not is_zip and not re.search(r"\.html?$", fname, re.I):
+                raise HTTPException(400, "Für eine Website bitte eine .zip oder .html hochladen")
+            try:
+                if is_zip:
+                    n = SITES.extract(nid, raw)
+                else:
+                    SITES.write(nid, "index.html", raw)
+                    n = 1
+            except ValueError as e:
+                SITES.remove_all(nid)
+                raise HTTPException(400, str(e))
+            if not n or not SITES.entry(nid):
+                SITES.remove_all(nid)
+                raise HTTPException(400, "Keine HTML-Seite im Archiv gefunden")
+            title = stem
+            try:
+                t = re.search(r"<title[^>]*>(.*?)</title>", SITES.read_text(nid, SITES.entry(nid)), re.I | re.S)
+                title = re.sub(r"\s+", " ", t.group(1)).strip() if t and t.group(1).strip() else stem
+            except Exception:
+                pass
+            return meta(create_stack(c, name or title, {}, sid=nid, kind="site"))
         files: dict[str, bytes] = {}
         if zipfile.is_zipfile(io.BytesIO(raw)):
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -563,6 +623,203 @@ async def import_stack(req: Request, file: UploadFile | None = File(None), code:
         if not cards:
             raise HTTPException(400, "Keine HTML-Seite gefunden")
         return meta(create_stack(c, name or title or stem, clean_data({"cards": cards}), sid=nid))
+
+
+
+# ---------- Websites ----------
+
+def site_of(c, slug, req, admin_only=True):
+    r = get_stack(c, slug, req, admin_only=admin_only)
+    if r["kind"] != "site":
+        raise HTTPException(400, "Das ist keine Website")
+    return r
+
+
+def touch(sid):
+    with db() as c:
+        c.execute("update stacks set updated=? where id=?", (time.time(), sid))
+
+
+def _site_call(fn, *a):
+    try:
+        return fn(*a)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Datei nicht gefunden")
+    except FileExistsError:
+        raise HTTPException(409, "Es gibt dort schon eine Datei mit diesem Namen")
+
+
+@app.get("/api/stacks/{slug}/files")
+def site_files(slug: str, req: Request):
+    with db() as c:
+        r = site_of(c, slug, req)
+    return {"files": SITES.files(r["id"]), "entry": SITES.entry(r["id"])}
+
+
+@app.post("/api/stacks/{slug}/files")
+async def site_upload(slug: str, req: Request, files: list[UploadFile] = File(...), dir: str = Form(""),
+                      paths: list[str] = Form([]), unzip: bool = Form(False)):
+    """Lädt Dateien in die Website. paths enthält relative Pfade (Ordner-Upload), unzip entpackt ZIPs."""
+    with db() as c:
+        r = site_of(c, slug, req)
+    SITES.backup(r["id"], "automatisch")
+    n = 0
+    for i, f in enumerate(files):
+        raw = await f.read()
+        rel = paths[i] if i < len(paths) and paths[i] else (f.filename or "datei")
+        target = f"{dir.strip('/')}/{rel}" if dir.strip("/") else rel
+        if unzip and rel.lower().endswith(".zip") and zipfile.is_zipfile(io.BytesIO(raw)):
+            n += _site_call(SITES.extract, r["id"], raw, dir.strip("/"))
+        else:
+            _site_call(SITES.write, r["id"], target, raw)
+            n += 1
+    touch(r["id"])
+    return {"ok": True, "count": n}
+
+
+@app.get("/api/stacks/{slug}/file")
+def site_read(slug: str, path: str, req: Request):
+    with db() as c:
+        r = site_of(c, slug, req)
+    if not SITES.is_text(path):
+        raise HTTPException(400, "Nur Textdateien lassen sich hier bearbeiten")
+    return {"path": path, "content": _site_call(SITES.read_text, r["id"], path)}
+
+
+@app.put("/api/stacks/{slug}/file")
+async def site_save(slug: str, req: Request):
+    b = await req.json()
+    with db() as c:
+        r = site_of(c, slug, req)
+    path = str(b.get("path", ""))
+    if not SITES.is_text(path) and b.get("content"):
+        raise HTTPException(400, "Nur Textdateien lassen sich hier speichern")
+    SITES.backup(r["id"], "automatisch")
+    _site_call(SITES.write, r["id"], path, str(b.get("content", "")).encode("utf-8"))
+    touch(r["id"])
+    return {"ok": True}
+
+
+@app.post("/api/stacks/{slug}/folder")
+async def site_mkdir(slug: str, req: Request):
+    b = await req.json()
+    with db() as c:
+        r = site_of(c, slug, req)
+    _site_call(SITES.mkdir, r["id"], str(b.get("path", "")))
+    return {"ok": True}
+
+
+@app.post("/api/stacks/{slug}/move")
+async def site_move(slug: str, req: Request):
+    b = await req.json()
+    with db() as c:
+        r = site_of(c, slug, req)
+    SITES.backup(r["id"], "automatisch")
+    _site_call(SITES.move, r["id"], str(b.get("from", "")), str(b.get("to", "")))
+    touch(r["id"])
+    return {"ok": True}
+
+
+@app.delete("/api/stacks/{slug}/file")
+def site_delete(slug: str, path: str, req: Request):
+    with db() as c:
+        r = site_of(c, slug, req)
+    SITES.backup(r["id"], "automatisch")
+    _site_call(SITES.delete, r["id"], path)
+    touch(r["id"])
+    return {"ok": True}
+
+
+@app.post("/api/stacks/{slug}/replace")
+async def site_replace(slug: str, req: Request, file: UploadFile = File(...)):
+    """Ersetzt die ganze Website durch eine neue ZIP; die alte bleibt als Sicherung."""
+    with db() as c:
+        r = site_of(c, slug, req)
+    raw = await file.read()
+    if not zipfile.is_zipfile(io.BytesIO(raw)):
+        raise HTTPException(400, "Bitte eine .zip hochladen")
+    SITES.backup(r["id"], "vor dem Ersetzen", force=True)
+    n = _site_call(SITES.extract, r["id"], raw, "", True)
+    touch(r["id"])
+    return {"ok": True, "count": n}
+
+
+@app.get("/api/stacks/{slug}/backups")
+def site_backups(slug: str, req: Request):
+    with db() as c:
+        r = site_of(c, slug, req)
+    return SITES.list_backups(r["id"])
+
+
+@app.post("/api/stacks/{slug}/backups")
+async def site_backup_now(slug: str, req: Request):
+    b = await req.json()
+    with db() as c:
+        r = site_of(c, slug, req)
+    SITES.backup(r["id"], str(b.get("note", "")), force=True)
+    return {"ok": True}
+
+
+@app.post("/api/stacks/{slug}/backups/{bid}/restore")
+def site_restore(slug: str, bid: str, req: Request):
+    with db() as c:
+        r = site_of(c, slug, req)
+    _site_call(SITES.restore, r["id"], bid)
+    touch(r["id"])
+    return {"ok": True}
+
+
+@app.post("/api/stacks/{slug}/to-cards")
+def site_to_cards(slug: str, req: Request):
+    """Macht aus einer gehosteten Website einen neuen Karten-Stack (die Website bleibt erhalten)."""
+    with db() as c:
+        r = site_of(c, slug, req)
+        files = {f["path"]: (SITES.dir(r["id"]) / f["path"]).read_bytes() for f in SITES.files(r["id"])}
+        nid = uid()
+        title, cards = import_html_files(files, lambda b, n: save_image(nid, b, n)["url"])
+        if not cards:
+            raise HTTPException(400, "Keine HTML-Seite gefunden")
+        return meta(create_stack(c, r["name"] + " (Karten)", clean_data({"cards": cards}), sid=nid))
+
+
+@app.get("/w/{slug}")
+def site_root(slug: str):
+    return RedirectResponse(f"/w/{slug}/", 308)
+
+
+@app.get("/w/{slug}/{path:path}")
+def site_serve(slug: str, path: str, req: Request):
+    with db() as c:
+        r = c.execute("select * from stacks where slug=? and kind='site'", (slug,)).fetchone()
+    if not r or (r["visibility"] == "private" and not is_admin(req)):
+        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    try:
+        p = SITES.path(r["id"], path)
+    except ValueError:
+        raise HTTPException(404)
+    if p.is_dir():
+        if path and not path.endswith("/"):
+            return RedirectResponse(f"/w/{slug}/{path}/", 308)
+        for idx in ("index.html", "index.htm"):
+            if (p / idx).is_file():
+                p = p / idx
+                break
+        else:
+            if not path:
+                e = SITES.entry(r["id"])
+                if e:
+                    return RedirectResponse(f"/w/{slug}/{e}", 307)
+            return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    if not p.is_file():
+        return Response("<h1>404 – Nicht gefunden</h1>", 404, media_type="text/html; charset=utf-8")
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/site/{slug}")
+def site_manager(slug: str):
+    return page("site.html")
 
 
 # ---------- Seiten ----------

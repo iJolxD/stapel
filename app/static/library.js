@@ -19,14 +19,16 @@ function render() {
     return !q || (s.name + ' ' + s.description).toLowerCase().includes(q);
   });
   $('#grid').innerHTML = items.length ? items.map(s => `
-    <a class="tile" href="/s/${esc(s.slug)}">
-      ${miniHTML(s.first)}
+    <a class="tile" href="${s.kind === 'site' ? `/w/${esc(s.slug)}/` : `/s/${esc(s.slug)}`}">
+      ${s.kind === 'site' ? `<div class="card mini sitethumb"><iframe src="/w/${esc(s.slug)}/" loading="lazy" sandbox="allow-same-origin" tabindex="-1" scrolling="no" title=""></iframe></div>` : miniHTML(s.first)}
       ${admin ? `<button class="more" data-menu="${esc(s.slug)}" aria-label="Aktionen für ${esc(s.name)}">⋯</button>` : ''}
       <h2>${esc(s.name)}</h2>
-      <div class="mt">${s.count} ${s.count === 1 ? 'Karte' : 'Karten'} · ${ago(s.updated)}${admin ? ` <span class="badge ${esc(s.visibility)}">${VIS[s.visibility] || ''}</span>` : ''}</div>
+      <div class="mt">${s.kind === 'site' ? `Website · ${s.count} ${s.count === 1 ? 'Datei' : 'Dateien'}` : `${s.count} ${s.count === 1 ? 'Karte' : 'Karten'}`} · ${ago(s.updated)}${admin ? ` <span class="badge ${esc(s.visibility)}">${VIS[s.visibility] || ''}</span>` : ''}</div>
       ${s.description ? `<p class="desc">${esc(s.description)}</p>` : ''}
     </a>`).join('') : `<p class="emptyl">${q ? 'Nichts gefunden.' : admin ? 'Hier ist noch nichts – leg einen Stack an oder lade HTML-Seiten hoch.' : 'Noch keine öffentlichen Stacks.'}</p>`;
+  document.querySelectorAll('.sitethumb').forEach(n => thumbRO.observe(n));
 }
+const thumbRO = new ResizeObserver(es => es.forEach(e => e.target.style.setProperty('--s', e.contentRect.width / 1280)));
 $('#q').addEventListener('input', render);
 $('#filter').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f;
   document.querySelectorAll('#filter button').forEach(x => x.classList.toggle('on', x === b)); render(); });
@@ -37,7 +39,9 @@ $('#grid').addEventListener('click', e => {
   const b = e.target.closest('[data-menu]'); if (!b) return;
   e.preventDefault(); menuFor = list.find(s => s.slug === b.dataset.menu);
   const r = b.getBoundingClientRect();
-  menu.innerHTML = `<a href="/s/${esc(menuFor.slug)}?edit=1">Bearbeiten</a><button data-a="dup">Duplizieren</button>
+  const site = menuFor.kind === 'site';
+  menu.innerHTML = (site ? `<a href="/site/${esc(menuFor.slug)}">Dateien verwalten</a><a href="/w/${esc(menuFor.slug)}/" target="_blank" rel="noopener">Website öffnen ↗</a>`
+      : `<a href="/s/${esc(menuFor.slug)}?edit=1">Bearbeiten</a>`) + `<button data-a="dup">Duplizieren</button>
     <a href="/api/stacks/${esc(menuFor.slug)}/export">Exportieren (.zip)</a>
     <button data-a="arch">${menuFor.archived ? 'Aus Archiv holen' : 'Archivieren'}</button><button data-a="del" class="danger">Löschen …</button>`;
   menu.classList.add('on');
@@ -66,7 +70,7 @@ $('#newBtn').onclick = () => { open('#newOv'); $('#newName').value = ''; $('#new
 $('#tpl').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; tplSel = b.dataset.t;
   document.querySelectorAll('#tpl button').forEach(x => x.classList.toggle('on', x === b)); });
 $('#newForm').addEventListener('submit', async e => { e.preventDefault();
-  try { const s = await api('/api/stacks', {method: 'POST', json: {name: $('#newName').value, template: tplSel}}); location.href = `/s/${s.slug}?edit=1`; }
+  try { const s = await api('/api/stacks', {method: 'POST', json: {name: $('#newName').value, template: tplSel}}); location.href = s.kind === 'site' ? `/site/${s.slug}` : `/s/${s.slug}?edit=1`; }
   catch (err) { toast(err.message); } });
 
 $('#upBtn').onclick = () => { upFile = null; $('#drop').firstChild.textContent = 'Datei hierher ziehen oder '; $('#upMsg').textContent = ''; $('#upCode').value = ''; open('#upOv'); };
@@ -82,8 +86,9 @@ $('#upGo').onclick = async () => {
   else if (upFile) fd.append('file', upFile);
   else { $('#upMsg').textContent = 'Bitte Datei wählen oder Code einfügen.'; return; }
   fd.append('name', $('#upName').value.trim());
+  fd.append('mode', document.querySelector('input[name=upMode]:checked').value);
   $('#upMsg').textContent = 'Wird importiert …'; $('#upGo').disabled = true;
-  try { const s = await api('/api/import', {method: 'POST', body: fd}); location.href = `/s/${s.slug}`; }
+  try { const s = await api('/api/import', {method: 'POST', body: fd}); location.href = s.kind === 'site' ? `/site/${s.slug}` : `/s/${s.slug}`; }
   catch (e) { $('#upMsg').textContent = e.message; }
   finally { $('#upGo').disabled = false; }
 };

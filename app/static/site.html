@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Website – Stapel</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<style>
+body{height:100dvh;display:grid;grid-template-rows:56px minmax(0,1fr)}
+.app{display:grid;grid-template-columns:340px minmax(0,1fr);min-height:0}
+.files{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.ftools{display:flex;flex-wrap:wrap;gap:6px;padding:14px 14px 10px}
+.ftools .ui{min-height:36px;padding:0 12px;font-size:13px}
+.target{font-size:13px;color:var(--mute);padding:0 16px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.target b{color:var(--ink);font-weight:600}
+.tree{flex:1;overflow:auto;padding:4px 8px 20px;border-top:1px solid var(--line)}
+.tree.over{background:var(--soft);outline:2px dashed var(--ink);outline-offset:-8px}
+.row{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:6px 8px;border-radius:8px;font-size:14px;min-height:34px}
+.row:hover{background:var(--soft)}.row.on{background:var(--ink);color:var(--bg)}
+.row .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .sz{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}.row.on .sz{color:inherit;opacity:.7}
+.ico{width:30px;flex:none;font-size:10px;font-weight:700;text-align:center;border-radius:5px;padding:2px 0;background:var(--soft);color:var(--mute);letter-spacing:.02em}
+.row.on .ico{background:rgba(255,255,255,.2);color:inherit}
+.ico.dir{background:none;font-size:13px}
+.ico.html{background:#fff3b0;color:#141414}.ico.img{background:#dbe8f7;color:#141414}.ico.css{background:#e5efe4;color:#141414}.ico.js{background:#f6e3df;color:#141414}
+.foot{border-top:1px solid var(--line);padding:10px 16px;font-size:13px;color:var(--mute)}
+.pane{display:flex;flex-direction:column;min-height:0;background:var(--plane)}
+.phead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line);min-height:57px}
+.phead h2{font-size:15px;margin:0;flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.phead .ui{min-height:36px;padding:0 12px;font-size:13px}
+.phead .danger{color:var(--red)}
+.pbody{flex:1;min-height:0;display:flex;padding:16px}
+.pbody iframe{flex:1;border:0;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--line),0 10px 30px rgba(0,0,0,.08)}
+.pbody textarea{flex:1;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--bg);color:var(--ink);resize:none;tab-size:2;white-space:pre;overflow:auto}
+.imgv{flex:1;display:grid;place-items:center;background:var(--bg) repeating-conic-gradient(var(--soft) 0 25%,transparent 0 50%) 0 0/20px 20px;border-radius:12px;box-shadow:0 0 0 1px var(--line);overflow:auto;padding:20px}
+.imgv img{max-width:100%;max-height:70vh}
+.info{margin:auto;text-align:center;color:var(--mute);max-width:420px}
+.info b{color:var(--ink)}
+@media(max-width:900px){body{height:auto;min-height:100dvh}.app{grid-template-columns:minmax(0,1fr)}.files{border-right:0;border-bottom:1px solid var(--line)}.tree{max-height:45vh}.pbody{min-height:70vh}}
+.dlg .vl{list-style:none;padding:0;margin:12px 0 0}.dlg .vl li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.dlg .vl small{color:var(--mute)}
+.copyrow{display:flex;gap:8px;margin-top:6px}.copyrow input{margin:0}
+.msg{display:grid;place-items:center;text-align:center;padding:40px;min-height:100dvh}.msg h1{font-size:40px;letter-spacing:-.03em;margin:0 0 8px}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" id="brand" title="Zur Bibliothek"><span>Stapel</span></a>
+  <div class="crumb hide-m" id="crumb"></div>
+  <div class="sp"></div>
+  <span class="status hide-m" id="status"></span>
+  <button class="ui" id="setBtn">Einstellungen</button>
+  <a class="ui pri" id="openSite" target="_blank" rel="noopener">Website öffnen ↗</a>
+</header>
+<div class="app">
+  <aside class="files">
+    <div class="ftools">
+      <label class="ui pri">Dateien hochladen<input type="file" id="upFiles" multiple hidden></label>
+      <label class="ui">Ordner<input type="file" id="upDir" webkitdirectory hidden></label>
+      <label class="ui" title="ZIP hochladen und in den Zielordner entpacken">ZIP entpacken<input type="file" id="upZip" accept=".zip" hidden></label>
+      <button class="ui" id="newFile">+ Datei</button>
+      <button class="ui" id="newDir">+ Ordner</button>
+    </div>
+    <div class="target" id="target"></div>
+    <div class="tree" id="tree" aria-label="Dateien"></div>
+    <div class="foot" id="foot">Dateien und Ordner kannst du auch einfach hierher ziehen.</div>
+  </aside>
+  <section class="pane">
+    <div class="phead" id="phead"></div>
+    <div class="pbody" id="pbody"></div>
+  </section>
+</div>
+
+<div class="ov" id="setOv"><div class="dlg">
+  <div class="ih"><h3>Einstellungen</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <label>Name<input class="f" id="sName"></label>
+  <label>Beschreibung<textarea class="f" id="sDesc" rows="2"></textarea></label>
+  <label>Adresse (Kurzname)<input class="f" id="sSlug"></label>
+  <label>Sichtbarkeit</label><div class="seg" id="sVis" style="margin-top:6px"><button data-v="private">Privat</button><button data-v="unlisted">Nur mit Link</button><button data-v="public">Öffentlich</button></div>
+  <label>Link zur Website<div class="copyrow"><input class="f" id="sUrl" readonly><button class="ui" id="sCopy">Kopieren</button></div></label>
+  <hr>
+  <div class="btns" style="margin-top:0">
+    <label class="ui" style="display:inline-flex;margin:0;font-size:14px;font-weight:500;color:var(--ink)">Ganze Website ersetzen (ZIP)<input type="file" id="replZip" accept=".zip" hidden></label>
+    <button class="ui" id="bkBtn">Sicherungen</button>
+    <button class="ui" id="toCards">Als Karten-Stack kopieren</button>
+    <a class="ui" id="expBtn">Exportieren (.zip)</a>
+  </div>
+</div></div>
+<div class="ov" id="bkOv"><div class="dlg">
+  <div class="ih"><h3>Sicherungen</h3><button class="x" data-close aria-label="Schließen">×</button></div>
+  <p>Vor Änderungen sichert Stapel die Website automatisch, höchstens alle 30 Minuten. Die letzten 15 Sicherungen bleiben erhalten.</p>
+  <div class="copyrow"><input class="f" id="bkNote" placeholder="Notiz, z. B. „vor dem Umbau“"><button class="ui pri" id="bkSave">Jetzt sichern</button></div>
+  <ul class="vl" id="bkList"></ul>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script src="/static/card.js"></script>
+<script src="/static/site.js"></script>
+</body>
+</html>
